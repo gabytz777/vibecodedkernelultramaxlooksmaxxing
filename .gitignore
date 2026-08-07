@@ -1,0 +1,13 @@
+# Rust build output
+/target/
+**/target/
+
+# Cargo build script artifacts
+Cargo.lock.orig
+
+# Editor / OS cruft
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
