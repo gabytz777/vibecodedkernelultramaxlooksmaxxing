@@ -96,7 +96,7 @@ pub fn run() -> ! {
 
 /// Splits a command line into arguments, honoring double quotes and `\`
 /// escapes.
-fn tokenize(line: &str) -> Vec<String> {
+pub fn tokenize(line: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;

@@ -60,6 +60,11 @@ pub fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     crate::serial_println!("timer: PIT at {} Hz", crate::timer::TICKS_PER_SECOND);
     crate::keyboard::init();
     crate::serial_println!("keyboard: PS/2 ready");
+    if crate::mouse::init() {
+        crate::serial_println!("mouse: PS/2 ready");
+    } else {
+        crate::serial_println!("mouse: none detected (GUI will be keyboard-only)");
+    }
 
     // 6. Services.
     crate::filesystem::init();
@@ -80,6 +85,9 @@ pub fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     if let Ok(motd) = crate::filesystem::read_string("/etc/motd") {
         crate::kprint!("{}", motd);
     }
+
+    // Boot straight into the desktop GUI; pressing Escape returns to the shell.
+    crate::gui::start();
 
     crate::shell::run();
 }

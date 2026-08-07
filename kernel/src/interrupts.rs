@@ -22,6 +22,7 @@ use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, Pag
 
 use crate::gdt;
 use crate::keyboard;
+use crate::mouse;
 use crate::scheduler;
 use crate::timer;
 
@@ -79,9 +80,10 @@ fn vector_name(vec: u8) -> alloc::string::String {
         28 => "hv injection".into(),
         29 => "vmm communication".into(),
         30 => "security".into(),
-        0x20 => "timer (PIT)".into(),
-        0x21 => "keyboard (PS/2)".into(),
-        v => alloc::format!("vector {v}"),
+         0x20 => "timer (PIT)".into(),
+         0x21 => "keyboard (PS/2)".into(),
+         0x2C => "mouse (PS/2)".into(),
+         v => alloc::format!("vector {v}"),
     }
 }
 
@@ -93,6 +95,8 @@ pub enum InterruptIndex {
     Timer = PIC_1_OFFSET,
     /// The PS/2 keyboard.
     Keyboard = PIC_1_OFFSET + 1,
+    /// The PS/2 mouse (cascaded through the slave PIC).
+    Mouse = PIC_2_OFFSET + 4,
 }
 
 impl InterruptIndex {
@@ -145,6 +149,7 @@ pub fn init() {
     // --- Hardware IRQs ----------------------------------------------------
     idt[InterruptIndex::Timer.as_u8()].set_handler_fn(timer_interrupt_handler);
     idt[InterruptIndex::Keyboard.as_u8()].set_handler_fn(keyboard_interrupt_handler);
+    idt[InterruptIndex::Mouse.as_u8()].set_handler_fn(mouse_interrupt_handler);
 
     // Record which vectors were configured (for `idtinfo`).
     {
@@ -152,6 +157,7 @@ pub fn init() {
             0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 17, 18, 19, 20, 21, 28, 29, 30,
             InterruptIndex::Timer.as_u8(),
             InterruptIndex::Keyboard.as_u8(),
+            InterruptIndex::Mouse.as_u8(),
         ];
         let mut vectors = SET_VECTORS.lock();
         for &vec in CONFIGURED {
@@ -171,9 +177,10 @@ pub fn init() {
     }
     // Unmask the IRQs we need. In the mask byte, a set bit disables an IRQ:
     // enable IRQ0 (timer), IRQ1 (keyboard) and IRQ2 (the cascade line to the
-    // slave PIC) on the master; leave the slave fully masked.
+    // slave PIC) on the master; on the slave, enable IRQ4 (which is IRQ12,
+    // the PS/2 mouse) and leave everything else masked.
     unsafe {
-        PICS.lock().as_mut().unwrap().write_masks(0xF8, 0xFF);
+        PICS.lock().as_mut().unwrap().write_masks(0xF8, 0xEF);
     }
 }
 
@@ -335,5 +342,13 @@ extern "x86-interrupt" fn keyboard_interrupt_handler(_frame: InterruptStackFrame
     keyboard::interrupt();
     if let Some(pics) = PICS.lock().as_mut() {
         unsafe { pics.notify_end_of_interrupt(InterruptIndex::Keyboard.as_u8()) };
+    }
+}
+
+/// Called whenever the PS/2 mouse has a byte to deliver.
+extern "x86-interrupt" fn mouse_interrupt_handler(_frame: InterruptStackFrame) {
+    mouse::interrupt();
+    if let Some(pics) = PICS.lock().as_mut() {
+        unsafe { pics.notify_end_of_interrupt(InterruptIndex::Mouse.as_u8()) };
     }
 }

@@ -186,4 +186,10 @@ impl<T: Copy, const N: usize> RingBuffer<T, N> {
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
+
+    /// Empties the buffer.
+    pub fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+    }
 }

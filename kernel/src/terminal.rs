@@ -344,6 +344,44 @@ impl Terminal {
 /// The global terminal.
 static TERMINAL: Mutex<Terminal> = Mutex::new(Terminal::new());
 
+/// While `Some`, all `kprint!` / `kprintln!` output is accumulated into this
+/// buffer instead of being rendered. The GUI terminal uses this to capture a
+/// command's output.
+static CAPTURE: Mutex<Option<alloc::string::String>> = Mutex::new(None);
+
+/// Starts capturing terminal output. Any previous capture is discarded.
+pub fn capture_begin() {
+    *CAPTURE.lock() = Some(alloc::string::String::new());
+}
+
+/// Stops capturing and returns the captured output split into lines (trailing
+/// empty lines removed).
+pub fn capture_end() -> alloc::vec::Vec<alloc::string::String> {
+    let mut cap = CAPTURE.lock();
+    let s = cap.take().unwrap_or_default();
+    let mut lines: alloc::vec::Vec<alloc::string::String> =
+        s.split('\n').map(alloc::string::ToString::to_string).collect();
+    while lines.last().map(|l| l.is_empty()) == Some(true) {
+        lines.pop();
+    }
+    lines
+}
+
+/// Appends `s` to the capture buffer, if capturing. Returns `true` if the
+/// output was captured (and should not be rendered).
+fn capture_write(s: &str, newline: bool) -> bool {
+    let mut cap = CAPTURE.lock();
+    if let Some(buf) = cap.as_mut() {
+        buf.push_str(s);
+        if newline {
+            buf.push('\n');
+        }
+        true
+    } else {
+        false
+    }
+}
+
 /// Initializes the terminal. Must be called exactly once with the `BootInfo`.
 ///
 /// Returns `true` if a graphical framebuffer is in use, `false` if the kernel
@@ -372,6 +410,9 @@ pub fn set_completion(hook: CompletionHook) {
 
 /// Prints a string to the terminal.
 pub fn print(s: &str) {
+    if capture_write(s, false) {
+        return;
+    }
     let mut t = TERMINAL.lock();
     t.put_str(s);
     t.render();
@@ -385,6 +426,9 @@ pub fn print_fmt(args: fmt::Arguments) {
 
 /// Prints a string followed by a newline to the terminal.
 pub fn println(s: &str) {
+    if capture_write(s, true) {
+        return;
+    }
     let mut t = TERMINAL.lock();
     t.put_str(s);
     t.newline();
@@ -393,9 +437,24 @@ pub fn println(s: &str) {
 
 /// Clears the terminal screen.
 pub fn clear() {
+    if CAPTURE.lock().is_some() {
+        // While capturing, "clear" empties the captured output instead.
+        *CAPTURE.lock() = Some(alloc::string::String::new());
+        return;
+    }
     let mut t = TERMINAL.lock();
     t.clear_screen();
     t.render();
+}
+
+/// Redraws the whole terminal, discarding any scroll-back position. The GUI
+/// calls this when it hands the screen back to the shell.
+pub fn refresh() {
+    let mut t = TERMINAL.lock();
+    if t.initialized {
+        t.view_offset = 0;
+        t.render();
+    }
 }
 
 /// Sets the terminal foreground color (0-15).

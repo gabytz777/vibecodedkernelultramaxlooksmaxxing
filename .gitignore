@@ -5,6 +5,10 @@
 # Cargo build script artifacts
 Cargo.lock.orig
 
+# Generated from wallpaper.png by the root build script
+kernel/src/gui/wallpaper.raw
+kernel/src/gui/wallpaper_meta.rs
+
 # Editor / OS cruft
 .idea/
 .vscode/

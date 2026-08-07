@@ -121,9 +121,43 @@ pub fn put_pixel(x: usize, y: usize, r: u8, g: u8, b: u8) {
 
 /// Fills a rectangle with the given RGB color.
 pub fn fill_rect(x: usize, y: usize, w: usize, h: usize, r: u8, g: u8, b: u8) {
+    let fb = fb();
+    if x >= fb.info.width || y >= fb.info.height {
+        return;
+    }
+    let w = w.min(fb.info.width - x);
+    let h = h.min(fb.info.height - y);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let bpp = fb.info.bytes_per_pixel;
+    let stride = pitch_bytes();
     for row in y..(y + h) {
-        for col in x..(x + w) {
-            put_pixel(col, row, r, g, b);
+        let mut ptr = unsafe { (fb.base as *mut u8).add(row * stride + x * bpp) };
+        for _ in 0..w {
+            unsafe {
+                match fb.info.pixel_format {
+                    PixelFormat::Rgb => {
+                        *ptr = r;
+                        *ptr.add(1) = g;
+                        *ptr.add(2) = b;
+                    }
+                    PixelFormat::Bgr => {
+                        *ptr = b;
+                        *ptr.add(1) = g;
+                        *ptr.add(2) = r;
+                    }
+                    PixelFormat::U8 => {
+                        *ptr = ((r as u32 + g as u32 + b as u32) / 3) as u8;
+                    }
+                    _ => {
+                        *ptr = r;
+                        *ptr.add(1) = g;
+                        *ptr.add(2) = b;
+                    }
+                }
+            }
+            ptr = unsafe { ptr.add(bpp) };
         }
     }
 }
@@ -131,6 +165,54 @@ pub fn fill_rect(x: usize, y: usize, w: usize, h: usize, r: u8, g: u8, b: u8) {
 /// Clears the whole screen to one color.
 pub fn clear(r: u8, g: u8, b: u8) {
     fill_rect(0, 0, width(), height(), r, g, b);
+}
+
+/// Copies an `w x h` block of RGB pixels (3 bytes per pixel, row-major) into
+/// the framebuffer at `(dst_x, dst_y)`, converting to the framebuffer's pixel
+/// format. Used for embedded images like the desktop wallpaper.
+pub fn blit_rgb(dst_x: usize, dst_y: usize, w: usize, h: usize, rgb: &[u8]) {
+    let fb = fb();
+    if dst_x >= fb.info.width || dst_y >= fb.info.height {
+        return;
+    }
+    let w = w.min(fb.info.width - dst_x);
+    let h = h.min(fb.info.height - dst_y);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let bpp = fb.info.bytes_per_pixel;
+    let stride = pitch_bytes();
+    let format = fb.info.pixel_format;
+    for row in 0..h {
+        let src = &rgb[row * w * 3..(row + 1) * w * 3];
+        let mut ptr = unsafe { (fb.base as *mut u8).add((dst_y + row) * stride + dst_x * bpp) };
+        for px in src.chunks_exact(3) {
+            let (r, g, b) = (px[0], px[1], px[2]);
+            unsafe {
+                match format {
+                    PixelFormat::Rgb => {
+                        *ptr = r;
+                        *ptr.add(1) = g;
+                        *ptr.add(2) = b;
+                    }
+                    PixelFormat::Bgr => {
+                        *ptr = b;
+                        *ptr.add(1) = g;
+                        *ptr.add(2) = r;
+                    }
+                    PixelFormat::U8 => {
+                        *ptr = ((r as u32 + g as u32 + b as u32) / 3) as u8;
+                    }
+                    _ => {
+                        *ptr = r;
+                        *ptr.add(1) = g;
+                        *ptr.add(2) = b;
+                    }
+                }
+            }
+            ptr = unsafe { ptr.add(bpp) };
+        }
+    }
 }
 
 /// Draws an 8x8 glyph at pixel position `(x, y)`.
@@ -153,6 +235,12 @@ pub fn draw_char(col: usize, row: usize, ch: char, fg: (u8, u8, u8), bg: (u8, u8
     let idx = (ch as usize) & 0x7F;
     let glyph = BASIC_LEGACY[idx];
     draw_glyph(col * FONT_WIDTH, row * FONT_HEIGHT, glyph, fg, bg);
+}
+
+/// Returns the 8x8 glyph bitmap for `ch` (for drawing with custom colors).
+pub fn glyph(ch: char) -> [u8; 8] {
+    let idx = (ch as usize) & 0x7F;
+    BASIC_LEGACY[idx]
 }
 
 /// Number of character columns the framebuffer can display.

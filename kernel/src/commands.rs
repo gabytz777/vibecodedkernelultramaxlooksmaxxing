@@ -82,6 +82,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "neofetch", usage: "neofetch", description: "Show a system info logo" },
     CommandSpec { name: "screenfetch", usage: "screenfetch", description: "Alias of neofetch" },
     CommandSpec { name: "keytest", usage: "keytest", description: "Echo keystrokes until Escape" },
+    CommandSpec { name: "gui", usage: "gui", description: "Launch the Nova-style win9x GUI desktop" },
     CommandSpec { name: "beep", usage: "beep [freq] [ms]", description: "Beep the PC speaker" },
     CommandSpec { name: "rdtsc", usage: "rdtsc", description: "Read the timestamp counter" },
     CommandSpec { name: "lspci", usage: "lspci", description: "Enumerate the PCI bus" },
@@ -148,6 +149,7 @@ pub fn execute(args: &[String], cwd: &str) -> bool {
         "fortune" => fortune(),
         "neofetch" | "screenfetch" => neofetch(),
         "keytest" => keytest(),
+        "gui" => gui(),
         "beep" => beep(rest),
         "rdtsc" => rdtsc(),
         "lspci" => lspci(),
@@ -624,18 +626,19 @@ fn idtinfo() {
 fn interrupts_cmd() {
     kprintln!("IDT and exception summary:");
     kprintln!("{}", interrupts::idt_summary());
-    kprintln!("IRQ0 (timer)    -> vector 0x20 (PIT, {} Hz)", timer::TICKS_PER_SECOND);
-    kprintln!("IRQ1 (keyboard) -> vector 0x21 (PS/2)");
+    kprintln!("IRQ0 (timer)   -> vector 0x20 (PIT, {} Hz)", timer::TICKS_PER_SECOND);
+    kprintln!("IRQ1 (keyboard)-> vector 0x21 (PS/2)");
+    kprintln!("IRQ12 (mouse)  -> vector 0x2C (PS/2)");
 }
 
 fn irq() {
     kprintln!("PIC configuration:");
     kprintln!("  master offset: 0x20, slave offset: 0x28");
     kprintln!(
-        "  master mask:   {:#04x} (IRQ0=on, IRQ1=on, cascade=on)",
+        "  master mask:   {:#04x} (IRQ0=on, IRQ1=on, IRQ2=cascade, IRQ12=on)",
         read_pic_mask(0x21)
     );
-    kprintln!("  slave mask:    {:#04x} (all off)", read_pic_mask(0xA1));
+    kprintln!("  slave mask:    {:#04x} (IRQ12 mouse=on)", read_pic_mask(0xA1));
 }
 
 fn read_pic_mask(port: u16) -> u8 {
@@ -924,6 +927,11 @@ fn keytest() {
             }
         }
     }
+}
+
+/// Launches the win9x-style GUI desktop (see `crate::gui`).
+fn gui() {
+    crate::gui::start();
 }
 
 // ---------------------------------------------------------------------------

@@ -284,3 +284,9 @@ pub fn try_read_key() -> Option<KeyEvent> {
 pub fn keys_pending() -> bool {
     !BUFFER.lock().events.is_empty()
 }
+
+/// Discards all buffered key events. Called when a mode switch (like entering
+/// the GUI) makes stale keypresses irrelevant.
+pub fn flush() {
+    BUFFER.lock().events.clear();
+}
