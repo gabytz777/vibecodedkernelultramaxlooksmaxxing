@@ -1,0 +1,12 @@
+[build]
+# The kernel is a freestanding binary: it is never linked against a host
+# runtime, so it must always be built for the bare-metal target. Setting the
+# target here means every `cargo` invocation inside `kernel/` (including the
+# one issued from the root `build.rs`) uses it automatically.
+target = "x86_64-unknown-none"
+
+# The `x86_64-unknown-none` target has no default linker. `rust-lld` is a
+# linker that ships with the Rust toolchain itself, so we don't need to
+# install anything extra.
+[target.x86_64-unknown-none]
+rustflags = ["-C", "linker=rust-lld"]

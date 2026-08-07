@@ -1,0 +1,280 @@
+warning: unused doc comment
+  --> src\main.rs:57:1
+   |
+57 | / /// Registers `kernel_main` as the kernel entry point. The macro generates a
+58 | | /// `_start` symbol that the bootloader locates in the ELF file.
+   | |_---------------------------------------------------------------^
+   |   |
+   |   rustdoc does not generate documentation for macro invocations
+   |
+   = help: to document an item produced by a macro, the macro must produce the documentation as part of its expansion
+   = note: `#[warn(unused_doc_comments)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `String`
+  --> src\filesystem.rs:30:21
+   |
+30 | use alloc::string::{String, ToString};
+   |                     ^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `String`
+  --> src\process.rs:22:21
+   |
+22 | use alloc::string::{String, ToString};
+   |                     ^^^^^^
+
+warning: unused import: `String`
+  --> src\ramdisk.rs:23:28
+   |
+23 | use crate::alloc::string::{String, ToString};
+   |                            ^^^^^^
+
+warning: unused import: `String`
+  --> src\terminal.rs:24:28
+   |
+24 | use crate::alloc::string::{String, ToString};
+   |                            ^^^^^^
+
+warning: unused variable: `regions`
+  --> src\memory.rs:53:25
+   |
+53 |     fn reset(&mut self, regions: &'static [MemoryRegion]) {
+   |                         ^^^^^^^ help: if this is intentional, prefix it with an underscore: `_regions`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> src\serial.rs:40:5
+   |
+40 |     unsafe {
+   |     ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `first`
+  --> src\shell.rs:82:29
+   |
+82 |                 if let Some(first) = tokens.first() {
+   |                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_first`
+
+warning: unnecessary `unsafe` block
+   --> src\utils.rs:108:18
+    |
+108 |     let result = unsafe { core::arch::x86_64::__cpuid_count(eax_in, ecx_in) };
+    |                  ^^^^^^ unnecessary `unsafe` block
+
+warning: function `rsdp_addr` is never used
+  --> src\boot.rs:75:8
+   |
+75 | pub fn rsdp_addr() -> Option<u64> {
+   |        ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `phys_to_virt` is never used
+  --> src\boot.rs:81:8
+   |
+81 | pub fn phys_to_virt(phys: u64) -> u64 {
+   |        ^^^^^^^^^^^^
+
+warning: function `total_usable_memory` is never used
+  --> src\boot.rs:86:8
+   |
+86 | pub fn total_usable_memory() -> u64 {
+   |        ^^^^^^^^^^^^^^^^^^^
+
+warning: fields `size`, `created`, and `modified` are never read
+  --> src\filesystem.rs:89:9
+   |
+86 | pub struct EntryMeta {
+   |            --------- fields in this struct
+...
+89 |     pub size: usize,
+   |         ^^^^
+90 |     pub created: u64,
+   |         ^^^^^^^
+91 |     pub modified: u64,
+   |         ^^^^^^^^
+   |
+   = note: `EntryMeta` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: field `next_id` is never read
+  --> src\filesystem.rs:98:5
+   |
+96 | pub struct Filesystem {
+   |            ---------- field in this struct
+97 |     root: Entry,
+98 |     next_id: u64,
+   |     ^^^^^^^
+
+warning: function `stat` is never used
+   --> src\filesystem.rs:257:8
+    |
+257 | pub fn stat(path: &str) -> Result<EntryMeta, FsError> {
+    |        ^^^^
+
+warning: function `append_file` is never used
+   --> src\filesystem.rs:292:8
+    |
+292 | pub fn append_file(path: &str, content: &[u8]) -> Result<(), FsError> {
+    |        ^^^^^^^^^^^
+
+warning: function `set_executable` is never used
+   --> src\filesystem.rs:412:8
+    |
+412 | pub fn set_executable(path: &str, value: bool) -> Result<(), FsError> {
+    |        ^^^^^^^^^^^^^^
+
+warning: function `fill_rect` is never used
+   --> src\framebuffer.rs:123:8
+    |
+123 | pub fn fill_rect(x: usize, y: usize, w: usize, h: usize, r: u8, g: u8, b: u8) {
+    |        ^^^^^^^^^
+
+warning: function `clear` is never used
+   --> src\framebuffer.rs:132:8
+    |
+132 | pub fn clear(r: u8, g: u8, b: u8) {
+    |        ^^^^^
+
+warning: function `keys_pending` is never used
+   --> src\keyboard.rs:284:8
+    |
+284 | pub fn keys_pending() -> bool {
+    |        ^^^^^^^^^^^^
+
+warning: struct `GlobalFrameAllocator` is never constructed
+   --> src\memory.rs:160:12
+    |
+160 | pub struct GlobalFrameAllocator;
+    |            ^^^^^^^^^^^^^^^^^^^^
+
+warning: function `map_page` is never used
+  --> src\paging.rs:99:8
+   |
+99 | pub fn map_page(
+   |        ^^^^^^^^
+
+warning: function `active_mapper` is never used
+   --> src\paging.rs:112:8
+    |
+112 | pub fn active_mapper() -> OffsetPageTable<'static> {
+    |        ^^^^^^^^^^^^^
+
+warning: methods `name`, `ticks_used`, and `exit` are never used
+   --> src\process.rs:81:12
+    |
+ 74 | impl<'a> ProcessContext<'a> {
+    | --------------------------- methods in this implementation
+...
+ 81 |     pub fn name(&self) -> &str {
+    |            ^^^^
+...
+ 86 |     pub fn ticks_used(&self) -> u64 {
+    |            ^^^^^^^^^^
+...
+104 |     pub fn exit(&mut self) {
+    |            ^^^^
+
+warning: function `label` is never used
+  --> src\ramdisk.rs:51:8
+   |
+51 | pub fn label() -> alloc::string::String {
+   |        ^^^^^
+
+warning: function `read_block` is never used
+  --> src\ramdisk.rs:81:8
+   |
+81 | pub fn read_block(index: usize, buf: &mut [u8]) -> bool {
+   |        ^^^^^^^^^^
+
+warning: function `write_block` is never used
+  --> src\ramdisk.rs:95:8
+   |
+95 | pub fn write_block(index: usize, buf: &[u8]) -> bool {
+   |        ^^^^^^^^^^^
+
+warning: function `get_logs` is never used
+  --> src\serial.rs:79:8
+   |
+79 | pub fn get_logs() -> alloc::vec::Vec<alloc::string::String> {
+   |        ^^^^^^^^
+
+warning: function `clear_logs` is never used
+  --> src\serial.rs:84:8
+   |
+84 | pub fn clear_logs() {
+   |        ^^^^^^^^^^
+
+warning: function `set_bg` is never used
+   --> src\terminal.rs:408:8
+    |
+408 | pub fn set_bg(color: u8) {
+    |        ^^^^^^
+
+warning: function `set_cursor_visible` is never used
+   --> src\terminal.rs:428:8
+    |
+428 | pub fn set_cursor_visible(visible: bool) {
+    |        ^^^^^^^^^^^^^^^^^^
+
+warning: function `parse_i64` is never used
+  --> src\utils.rs:30:8
+   |
+30 | pub fn parse_i64(s: &str) -> Option<i64> {
+   |        ^^^^^^^^^
+
+warning: function `parse_octal` is never used
+  --> src\utils.rs:35:8
+   |
+35 | pub fn parse_octal(s: &str) -> Option<u16> {
+   |        ^^^^^^^^^^^
+
+warning: function `mode_string` is never used
+  --> src\utils.rs:41:8
+   |
+41 | pub fn mode_string(mode: u16) -> String {
+   |        ^^^^^^^^^^^
+
+warning: method `is_empty` is never used
+   --> src\utils.rs:186:12
+    |
+153 | impl<T: Copy, const N: usize> RingBuffer<T, N> {
+    | ---------------------------------------------- method in this implementation
+...
+186 |     pub fn is_empty(&self) -> bool {
+    |            ^^^^^^^^
+
+warning: struct `Position` is never constructed
+  --> src\vga.rs:46:8
+   |
+46 | struct Position {
+   |        ^^^^^^^^
+
+warning: methods `clear_row` and `clear` are never used
+   --> src\vga.rs:179:8
+    |
+119 | impl VgaWriter {
+    | -------------- methods in this implementation
+...
+179 |     fn clear_row(&mut self, row: usize) {
+    |        ^^^^^^^^^
+...
+190 |     fn clear(&mut self) {
+    |        ^^^^^
+
+warning: function `init` is never used
+   --> src\vga.rs:237:8
+    |
+237 | pub fn init() {
+    |        ^^^^
+
+warning: function `clear` is never used
+   --> src\vga.rs:242:8
+    |
+242 | pub fn clear() {
+    |        ^^^^^
+
+warning: `vibecodedkernelultramaxlooksmaxxing` (bin "vibecodedkernelultramaxlooksmaxxing") generated 39 warnings (run `cargo fix --bin "vibecodedkernelultramaxlooksmaxxing" -p vibecodedkernelultramaxlooksmaxxing` to apply 6 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.12s

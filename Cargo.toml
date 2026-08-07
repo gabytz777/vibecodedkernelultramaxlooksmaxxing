@@ -1,0 +1,14 @@
+[package]
+name = "vibecoded-os"
+version = "0.1.0"
+edition = "2024"
+description = "Builds and runs vibecodedkernelultramaxlooksmaxxing, an educational x86_64 kernel, in QEMU"
+
+# The `bootloader` crate is used only as a build-dependency. Its job is to
+# combine the compiled kernel ELF with the BIOS bootloader into a raw disk
+# image that QEMU can boot.
+#
+# We only enable the `bios` feature (not `uefi`) to keep the build self
+# contained; the kernel boots fine through the BIOS bootloader in QEMU.
+[build-dependencies]
+bootloader = { version = "0.11.12", default-features = false, features = ["bios"] }

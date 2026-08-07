@@ -1,0 +1,163 @@
+# vibecodedkernelultramaxlooksmaxxing
+
+An educational x86_64 operating system kernel written in Rust. It boots a
+real 64-bit kernel in QEMU with a framebuffer console, PS/2 keyboard, an
+in-memory filesystem, a process scheduler, and an interactive shell.
+
+## What is this?
+
+A from-scratch, `no_std` kernel for the x86_64 architecture:
+
+- **Boot**: the `bootloader` crate loads the kernel ELF into memory and hands
+  it a `BootInfo` structure (physical memory map, framebuffer, ramdisk).
+- **Memory**: physical memory map, paging (4-level), and a bump + linked-list
+  heap allocator so the kernel can use `alloc` types (`String`, `Vec`, `Box`).
+- **CPU**: GDT with a TSS, IDT with 256 entries, PIC remapped, PIT timer at
+  100 Hz, PS/2 keyboard driver.
+- **Graphics**: 1280x720 32-bit framebuffer console with 8x8 glyphs, colored
+  banner, blinking cursor, scrolling, and command history / completion.
+- **Filesystem**: an in-memory `ramfs` seeded with a small tree, plus an
+  emulated block RAM disk (`/dev/ramdisk0`) with its own superblock format.
+- **Processes**: a cooperative scheduler with background "processes"
+  (functions the kernel can spawn and tick between input).
+- **Shell**: a real line editor (left/right/home/end/backspace, history with
+  up/down, Tab completion, `$VAR` expansion) and 60+ builtin commands.
+
+## Requirements
+
+- **Rust**: the pinned toolchain (see `rust-toolchain.toml`) — nightly with
+  the `rust-src`, `llvm-tools`, `rustfmt`, and `clippy` components, and the
+  `x86_64-unknown-none` target. Run once if needed:
+
+  ```sh
+  rustup component add llvm-tools-preview rust-src
+  rustup target add x86_64-unknown-none
+  ```
+
+- **QEMU**: `qemu-system-x86_64` (the BIOS `.img` boots in QEMU). On Windows
+  a portable build in `C:\Users\gab\qemu\` is detected automatically, but any
+  of these works:
+
+  - a `QEMU` environment variable pointing at the binary,
+  - `qemu-system-x86_64` on `PATH`,
+  - or one of the known install locations baked into `src/main.rs`.
+
+## How to run
+
+From the repository root:
+
+```sh
+cargo run
+```
+
+That does everything: builds the kernel for `x86_64-unknown-none` (nested
+`cargo build` inside `kernel/`), combines the ELF with the BIOS bootloader
+into `bios.img` (via `build.rs`), then boots it in QEMU with the serial
+console attached.
+
+You should see the QEMU window with the banner, the `/etc/motd` message, and
+a shell prompt:
+
+```
+user@vibecoded:/# _
+```
+
+Type `help` for the full command list, or jump straight in:
+
+```sh
+help                  # list all commands
+neofetch              # system info logo
+tree                  # show the filesystem
+cat /etc/motd         # read a file
+calc 2+2*2            # arithmetic (prints 6)
+meminfo               # memory + heap usage
+cpu                   # CPU details
+gdtinfo / idtinfo     # CPU tables
+screenfetch           # alias of neofetch
+clear                 # clear the screen
+shutdown              # power off (also: exit / poweroff)
+```
+
+Line editing: arrow keys move the cursor, Up/Down recall history, Tab
+completes commands, Ctrl+C cancels the current line.
+
+## Booting manually
+
+`cargo run` uses the launcher in `src/main.rs`. To boot the image directly:
+
+```sh
+qemu-system-x86_64 -drive "format=raw,file=target/debug/build/vibecoded-os/*/out/bios.img" \
+  -serial mon:stdio \
+  -m 128M \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04
+```
+
+- `-serial mon:stdio` shows the kernel's debug log (COM1) next to the window;
+  the `shutdown` command also needs the `isa-debug-exit` device to power QEMU
+  off cleanly.
+
+### Headless / automated testing
+
+The kernel can be driven over QEMU's monitor without a window:
+
+```sh
+qemu-system-x86_64 -drive "format=raw,file=<bios.img>" \
+  -serial file:serial.log \
+  -m 128M \
+  -display none \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+  -monitor tcp:127.0.0.1:4444,server,nowait
+```
+
+Then talk to the monitor on port `4444`:
+
+```text
+sendkey h           # inject a keypress
+screendump shot.ppm # capture the framebuffer as a PPM
+```
+
+## Project layout
+
+```text
+kernel/                       the kernel itself (no_std, freestanding)
+  src/
+    main.rs / kernel.rs       entry point and boot sequence
+    boot.rs                   BootInfo helpers (memory map, offset)
+    memory.rs / paging.rs     physical memory + page tables
+    allocator.rs              heap allocator
+    gdt.rs / interrupts.rs    CPU tables and IRQ dispatch
+    timer.rs                  PIT driver (100 Hz ticks)
+    keyboard.rs               PS/2 scancode driver + key events
+    terminal.rs               framebuffer console + line editor
+    vga.rs / framebuffer.rs   text/graphics output
+    serial.rs                 COM1 debug console + dmesg log
+    filesystem.rs             in-memory ramfs
+    ramdisk.rs                emulated block RAM disk
+    scheduler.rs / process.rs cooperative scheduler
+    shell.rs / commands.rs    shell loop + 60+ commands
+    utils.rs                  cpuid, parsing, ring buffer
+build.rs                      builds the kernel and creates bios.img
+src/main.rs                   QEMU launcher (cargo run)
+```
+
+## How it works (short version)
+
+1. The BIOS boots the `bootloader` stage binaries, which set up 64-bit mode,
+   map the kernel, and pass a `BootInfo` struct.
+2. The kernel reads the physical memory map, initializes paging and its heap,
+   then loads the GDT, IDT, PIC, PIT, and keyboard.
+3. A ramfs is mounted, the RAM disk is formatted, and interrupts are enabled.
+4. The shell starts; every keypress is translated from a PS/2 scancode to a
+   key event and fed to the line editor. Enter runs the command.
+
+## Troubleshooting
+
+- **`failed to start qemu-system-x86_64`** — QEMU is not on `PATH` and not in
+  a known location. Set `QEMU` to the full path of `qemu-system-x86_64`, or
+  put its directory on `PATH`.
+- **`kernel build failed`** — missing components/target. Run the `rustup`
+  commands in Requirements.
+- **Port 4444 in use** — a previous headless QEMU is still running. Kill it:
+  `Get-Process qemu-system-x86_64 | Stop-Process -Force`.
+- **Everything is in RAM** — files created in the shell vanish on reboot;
+  that is expected for a ramfs.

@@ -1,0 +1,22 @@
+[package]
+name = "vibecodedkernelultramaxlooksmaxxing"
+version = "0.1.0"
+edition = "2024"
+description = "An educational x86_64 operating system kernel written in Rust"
+
+[dependencies]
+bootloader_api = "0.11.12"
+x86_64 = "0.15.2"
+uart_16550 = "0.4.0"
+spin = "0.9.8"
+linked_list_allocator = "0.10.5"
+pic8259 = "0.10.4"
+font8x8 = { version = "0.3.1", default-features = false }
+
+# The kernel is a freestanding binary: there is no runtime that can unwind
+# the stack on panic, so we compile with `panic = "abort"`.
+[profile.release]
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

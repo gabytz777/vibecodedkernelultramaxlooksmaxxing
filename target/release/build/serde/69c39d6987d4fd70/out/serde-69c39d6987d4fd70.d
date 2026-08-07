@@ -1,0 +1,14 @@
+C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/69c39d6987d4fd70\out\serde-69c39d6987d4fd70.d: C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/c96182079731f921\out/private.rs
+
+C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/69c39d6987d4fd70\out\libserde-69c39d6987d4fd70.rlib: C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/c96182079731f921\out/private.rs
+
+C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/69c39d6987d4fd70\out\libserde-69c39d6987d4fd70.rmeta: C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/c96182079731f921\out/private.rs
+
+C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\lib.rs:
+C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\integer128.rs:
+C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\mod.rs:
+C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\de.rs:
+C:\Users\gab\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\serde-1.0.229\src\private\ser.rs:
+C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\serde/c96182079731f921\out/private.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\gab\\Documents\\drumskicodes\\vibecodedos\\target\\release\\build\\serde/c96182079731f921\\out

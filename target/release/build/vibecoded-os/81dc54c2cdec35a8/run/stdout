@@ -1,0 +1,2 @@
+cargo:rerun-if-changed=kernel
+cargo:rustc-env=BIOS_PATH=C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\vibecoded-os/81dc54c2cdec35a8\out\bios.img

@@ -1,0 +1,4 @@
+cargo:rustc-env=BIOS_BOOT_SECTOR_PATH=C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\bootloader/6a1ac1ab1311a2a2\out\bin\bootloader-x86_64-bios-boot-sector.bin
+cargo:rustc-env=BIOS_STAGE_2_PATH=C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\bootloader/6a1ac1ab1311a2a2\out\bin\bootloader-x86_64-bios-stage-2.bin
+cargo:rustc-env=BIOS_STAGE_3_PATH=C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\bootloader/6a1ac1ab1311a2a2\out\bin\bootloader-x86_64-bios-stage-3.bin
+cargo:rustc-env=BIOS_STAGE_4_PATH=C:\Users\gab\Documents\drumskicodes\vibecodedos\target\release\build\bootloader/6a1ac1ab1311a2a2\out\bin\bootloader-x86_64-bios-stage-4.bin
