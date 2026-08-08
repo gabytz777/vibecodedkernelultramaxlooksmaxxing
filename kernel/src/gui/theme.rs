@@ -96,6 +96,34 @@ pub fn text_width(s: &str) -> usize {
     s.chars().count() * FONT_W
 }
 
+/// Draws a single character scaled by `scale` (each font pixel becomes a
+/// `scale x scale` block). Used for big headings such as the browser logo.
+pub fn draw_char_scaled(ch: char, x: usize, y: usize, c: Color, scale: usize) {
+    let idx = (ch as usize) & 0x7F;
+    let glyph = BASIC_LEGACY[idx];
+    for row in 0..FONT_H {
+        let bits = glyph[row];
+        for col in 0..FONT_W {
+            if bits & (1 << col) != 0 {
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        fb::put_pixel(x + col * scale + dx, y + row * scale + dy, c.0, c.1, c.2);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Draws `s` scaled by `scale` (see [`draw_char_scaled`]).
+pub fn draw_text_scaled(s: &str, x: usize, y: usize, c: Color, scale: usize) {
+    let mut cx = x;
+    for ch in s.chars() {
+        draw_char_scaled(ch, cx, y, c, scale);
+        cx += FONT_W * scale;
+    }
+}
+
 /// Draws a 1px line from `(x0, y0)` to `(x1, y1)` (Bresenham). Used for the
 /// checkbox checkmark and other tiny details.
 pub fn draw_line(x0: isize, y0: isize, x1: isize, y1: isize, c: Color) {

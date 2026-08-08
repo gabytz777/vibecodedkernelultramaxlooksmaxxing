@@ -215,6 +215,45 @@ pub fn blit_rgb(dst_x: usize, dst_y: usize, w: usize, h: usize, rgb: &[u8]) {
     }
 }
 
+/// Copies the `w x h` rectangle at `(x, y)` from the framebuffer into `out`
+/// as RGB888 pixels (row-major), clipping to the visible area. `out` must be
+/// at least `w*h*3` bytes. Used to snapshot the desktop so the mouse cursor
+/// can be erased without a full redraw.
+pub fn read_rgb(x: usize, y: usize, w: usize, h: usize, out: &mut [u8]) {
+    let fb = fb();
+    if x >= fb.info.width || y >= fb.info.height {
+        return;
+    }
+    let w = w.min(fb.info.width - x);
+    let h = h.min(fb.info.height - y);
+    let bpp = fb.info.bytes_per_pixel;
+    let stride = pitch_bytes();
+    let format = fb.info.pixel_format;
+    for row in 0..h {
+        let mut ptr = unsafe { (fb.base as *mut u8).add((y + row) * stride + x * bpp) };
+        let dst = &mut out[row * w * 3..(row + 1) * w * 3];
+        let mut i = 0;
+        for _ in 0..w {
+            let (r, g, b) = unsafe {
+                match format {
+                    PixelFormat::Rgb => (*ptr, *ptr.add(1), *ptr.add(2)),
+                    PixelFormat::Bgr => (*ptr.add(2), *ptr.add(1), *ptr),
+                    PixelFormat::U8 => {
+                        let v = *ptr;
+                        (v, v, v)
+                    }
+                    _ => (*ptr, *ptr.add(1), *ptr.add(2)),
+                }
+            };
+            dst[i] = r;
+            dst[i + 1] = g;
+            dst[i + 2] = b;
+            i += 3;
+            ptr = unsafe { ptr.add(bpp) };
+        }
+    }
+}
+
 /// Draws an 8x8 glyph at pixel position `(x, y)`.
 ///
 /// `glyph` is a row of the `font8x8` font: each byte holds the 8 pixels of

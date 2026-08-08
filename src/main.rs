@@ -22,6 +22,13 @@ fn main() {
     // Let the kernel shut QEMU down through the isa-debug-exit device.
     cmd.arg("-device")
         .arg("isa-debug-exit,iobase=0xf4,iosize=0x04");
+    // The Intel 82801AA AC'97 sound card, which the kernel's ac97 driver
+    // uses to play the embedded "faaah" clip. Set AUDIO_DRIVER=none to boot
+    // silently on machines without a working audio backend.
+    let audio_driver = std::env::var("AUDIO_DRIVER").unwrap_or_else(|_| "dsound".to_string());
+    cmd.arg("-audiodev")
+        .arg(format!("id=audio,driver={audio_driver}"));
+    cmd.arg("-device").arg("AC97,audiodev=audio");
 
     let mut child = cmd.spawn().expect("failed to start qemu-system-x86_64");
     let _ = child.wait();

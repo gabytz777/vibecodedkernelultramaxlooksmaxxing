@@ -86,6 +86,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "beep", usage: "beep [freq] [ms]", description: "Beep the PC speaker" },
     CommandSpec { name: "rdtsc", usage: "rdtsc", description: "Read the timestamp counter" },
     CommandSpec { name: "lspci", usage: "lspci", description: "Enumerate the PCI bus" },
+    CommandSpec { name: "sndtest", usage: "sndtest", description: "Play the embedded AC97 test sound" },
     CommandSpec { name: "sysinfo", usage: "sysinfo", description: "Show a full system summary" },
     CommandSpec { name: "hostname", usage: "hostname [name]", description: "Show or set the hostname" },
     CommandSpec { name: "whoami", usage: "whoami", description: "Print the current user" },
@@ -153,6 +154,7 @@ pub fn execute(args: &[String], cwd: &str) -> bool {
         "beep" => beep(rest),
         "rdtsc" => rdtsc(),
         "lspci" => lspci(),
+        "sndtest" => sndtest(),
         "sysinfo" => sysinfo(),
         "hostname" => hostname(rest),
         "whoami" => kprintln!("user"),
@@ -736,6 +738,27 @@ fn lspci() {
         }
     }
     kprintln!("Found {found} PCI device(s).");
+}
+
+/// The `sndtest` command: plays the embedded sound and reports AC97 status.
+fn sndtest() {
+    if !crate::ac97::present() {
+        kprintln!("sndtest: no AC97 sound card");
+        return;
+    }
+    kprintln!(
+        "sndtest: playing {} KiB of PCM...",
+        crate::ac97_pcm_meta::FAAAH_LEN / 1024
+    );
+    crate::ac97::play();
+    crate::timer::sleep_ms(2500);
+    let (sr, picb) = crate::ac97::status();
+    crate::serial_println!("sndtest: sr={sr:#06x} picb={picb}");
+    kprintln!(
+        "sndtest: sr={sr:#06x} picb={picb} dch={} fifoe={}",
+        sr & 1 != 0,
+        sr & 16 != 0
+    );
 }
 
 fn pci_read(bus: u8, dev: u8, func: u8, offset: u8) -> u32 {

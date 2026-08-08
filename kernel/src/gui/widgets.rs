@@ -13,6 +13,7 @@
 //! once per frame, which avoids any callback plumbing.
 
 use alloc::string::String;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use crate::gui::theme as t;
@@ -392,6 +393,241 @@ impl GuiTerminal {
     }
 }
 
+/// A "web browser" that is 100% vibes: the home page is a Google lookalike and
+/// searches usually return a realistic-looking (but entirely fake) results
+/// page. Every now and then a search goes wrong and the troll face shows up
+/// while the kernel plays `faaah.mp3` through the AC'97 card — but it is
+/// never announced, you just have to notice it. The odds are rare and no
+/// query can force them, so a troll can hit a search or even the home page
+/// at any time.
+pub struct Browser {
+    pub rect: Rect,
+    /// Whether this browser currently receives keyboard input.
+    pub active: bool,
+    /// `false` shows the home page; `true` shows the search results page.
+    pub searching: bool,
+    /// When set, the results page is a troll face instead of fake results.
+    pub trolled: bool,
+    /// The current search query (shown in the address bar).
+    pub query: Vec<char>,
+    cursor: usize,
+    /// Tiny LCG state used to roll whether a search trolls.
+    rng: u32,
+}
+
+impl Browser {
+    pub fn new(x: usize, y: usize, w: usize, h: usize) -> Self {
+        Browser {
+            rect: Rect::new(x, y, w, h),
+            active: false,
+            searching: false,
+            trolled: false,
+            query: Vec::new(),
+            cursor: 0,
+            rng: (crate::timer::ticks() as u32)
+                .wrapping_mul(2654435761)
+                .wrapping_add(0x9E37_79B9),
+        }
+    }
+
+    /// Mixes the current kernel uptime into the LCG state, so every roll is
+    /// effectively fresh noise rather than a replayable sequence: no query,
+    /// timing trick or reboot pattern can predict the outcome.
+    fn jitter(&mut self) {
+        let now = (crate::timer::ticks() as u32).wrapping_mul(2654435761);
+        self.rng = self.rng.wrapping_add(now).wrapping_mul(1664525).wrapping_add(1013904223);
+    }
+
+    /// Runs a search: flips to the results page and decides whether the user
+    /// gets (unexpectedly) trolled. Returns `true` when trolled so the window
+    /// manager knows to play the sound.
+    ///
+    /// The roll is deliberately rare and keyword-independent: no query can
+    /// force or avoid it, so there is no way to see it coming.
+    pub fn do_search(&mut self) -> bool {
+        self.searching = true;
+        self.trolled = false;
+        self.jitter();
+        self.trolled = self.rng % 10 == 0; // ~1 in 10 searches
+        self.trolled
+    }
+
+    /// Goes back to the home page. Very occasionally the home page itself is
+    /// the victim of a troll (the safest place, after all). Returns `true`
+    /// when trolled so the window manager plays the sound.
+    pub fn do_home(&mut self) -> bool {
+        self.searching = false;
+        self.trolled = false;
+        self.jitter();
+        self.trolled = self.rng % 13 == 0; // ~1 in 13 home clicks
+        self.trolled
+    }
+
+    /// The query as a string.
+    pub fn query_string(&self) -> String {
+        self.query.iter().collect()
+    }
+
+    pub fn insert_char(&mut self, c: char) {
+        self.query.insert(self.cursor.min(self.query.len()), c);
+        self.cursor += 1;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor > 0 {
+            self.query.remove(self.cursor - 1);
+            self.cursor -= 1;
+        }
+    }
+
+    pub fn delete(&mut self) {
+        if self.cursor < self.query.len() {
+            self.query.remove(self.cursor);
+        }
+    }
+
+    pub fn cursor_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn cursor_right(&mut self) {
+        if self.cursor < self.query.len() {
+            self.cursor += 1;
+        }
+    }
+
+    pub fn home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn end(&mut self) {
+        self.cursor = self.query.len();
+    }
+
+    /// Draws the logo `vibegle` with each letter in a Google-ish color, scaled
+    /// 2x, centered horizontally at `(_, y)` within a `width`-wide area.
+    fn draw_logo(&self, cx: usize, y: usize, width: usize) {
+        let letters = ['v', 'i', 'b', 'e', 'g', 'l', 'e'];
+        let colors = [
+            t::Color(0x34, 0x5C, 0xE0),
+            t::Color(0xE0, 0x2E, 0x1B),
+            t::Color(0xF2, 0xB3, 0x00),
+            t::Color(0x34, 0x5C, 0xE0),
+            t::Color(0x1E, 0x96, 0x37),
+            t::Color(0xE0, 0x2E, 0x1B),
+            t::Color(0x34, 0x5C, 0xE0),
+        ];
+        let scale = 3;
+        let total = letters.len() * t::FONT_W * scale;
+        let x0 = cx + width / 2 - total / 2;
+        for (i, ch) in letters.iter().enumerate() {
+            t::draw_char_scaled(*ch, x0 + i * t::FONT_W * scale, y, colors[i], scale);
+        }
+    }
+
+    pub fn render(&self, ox: usize, oy: usize) {
+        let bx = ox + self.rect.x;
+        let by = oy + self.rect.y;
+        let (w, h) = (self.rect.w, self.rect.h);
+        t::fill(bx, by, w, h, t::WHITE);
+
+        // Toolbar row: address bar.
+        t::draw_bevel(bx + 4, by + 4, w - 8, 22, false);
+        t::fill(bx + 5, by + 5, w - 10, 20, t::WHITE);
+        let q = self.query_string();
+        t::draw_text(bx + 8, by + 11, &q, t::BLACK);
+        if self.active {
+            let cx = bx + 8 + self.cursor * t::FONT_W;
+            t::fill(cx, by + 10, 1, 11, t::BLACK);
+        }
+
+        let cy = by + 34;
+        if self.trolled {
+            // ---- "No results": the troll strikes ----
+            let qq = if q.is_empty() { "(nothing)" } else { &q };
+            let line = if self.searching {
+                alloc::format!("Your search - \"{qq}\" - did not match any documents.")
+            } else {
+                alloc::format!("The home page could not be displayed. So sorry.")
+            };
+            t::draw_text(bx + 12, cy + 6, &line, t::BLACK);
+            t::draw_text(bx + 12, cy + 20, "Suggestions:", t::BLACK);
+            t::draw_text(bx + 20, cy + 34, "  make sure all words are spelled correctly", t::BLACK);
+            t::draw_text(bx + 20, cy + 48, "  try different keywords", t::BLACK);
+            // The troll face, scaled to fit the remaining space.
+            let avail_w = w.saturating_sub(24);
+            let avail_h = h.saturating_sub(cy - by + 72);
+            let (tw, th) = (crate::gui::troll_meta::TROLL_W, crate::gui::troll_meta::TROLL_H);
+            if avail_w > 0 && avail_h > 0 && tw > 0 && th > 0 {
+                let dw = if avail_h * tw / th <= avail_w { avail_h * tw / th } else { avail_w };
+                let dh = dw * th / tw;
+                let dx = bx + w / 2 - dw / 2;
+                let dy = cy + 62;
+                crate::gui::draw_image_scaled(dx, dy, dw, dh, tw, th, crate::gui::troll_meta::TROLL_RGB);
+            }
+        } else if !self.searching {
+            // ---- Home page: a Google lookalike ----
+            self.draw_logo(bx, cy + 36, w);
+            let hint = if q.is_empty() { "search the web..." } else { &q };
+            t::draw_text(
+                bx + w / 2 - t::text_width(hint) / 2,
+                cy + 100,
+                hint,
+                t::Color(0x60, 0x60, 0x60),
+            );
+            t::draw_text(
+                bx + w / 2 - t::text_width("press Enter to search, or click the Search button") / 2,
+                cy + 140,
+                "press Enter to search, or click the Search button",
+                t::Color(0x90, 0x90, 0x90),
+            );
+        } else {
+            // ---- Results page: realistic-looking (but fake) results ----
+            let qq = if q.is_empty() { "nothing".to_string() } else { q.clone() };
+            let count = 1_200_000 + (self.rng % 700_000);
+            let frac = (self.rng >> 8) % 100;
+            t::draw_text(
+                bx + 12,
+                cy + 6,
+                &alloc::format!("About {count} results (0.{frac:02} seconds)"),
+                t::Color(0x54, 0x54, 0x54),
+            );
+            let title_col = t::Color(0x1A, 0x0D, 0xAB);
+            let url_col = t::Color(0x00, 0x60, 0x00);
+            let snip_col = t::Color(0x40, 0x40, 0x40);
+            let vid = (self.rng >> 4) % 999999;
+            for i in 0..4usize {
+                let (title, url, snip) = match i {
+                    0 => (
+                        alloc::format!("{qq} - vibepedia, the free encyclopedia"),
+                        alloc::format!("vibepedia.cool/wiki/{qq}"),
+                        alloc::format!("{qq} is the most searched term on vibegle this week. Read the full article and find out why everyone is talking about it."),
+                    ),
+                    1 => (
+                        alloc::format!("What is {qq}? 10 things you need to know"),
+                        alloc::format!("facts.vibegle.net/{qq}"),
+                        alloc::format!("We asked 100 people what {qq} meant to them, and the answers will surprise you. Number 7 is unhinged."),
+                    ),
+                    2 => (
+                        alloc::format!("{qq} - stream it now on vibetube"),
+                        alloc::format!("vibetube.net/watch?v={vid}"),
+                        alloc::format!("Watch {qq} right now. 12M views and climbing - the algorithm loves this one, and so will you."),
+                    ),
+                    _ => (
+                        alloc::format!("Buy {qq} today | vibeMart"),
+                        alloc::format!("shop.vibemart.io/{qq}"),
+                        alloc::format!("Free shipping on {qq} over $25. 4.5 stars from 3,204 ratings. 30-day returns, no questions asked."),
+                    ),
+                };
+                let ry = cy + 30 + i * 52;
+                t::draw_text(bx + 16, ry, &title, title_col);
+                t::draw_text(bx + 16, ry + 14, &url, url_col);
+                t::draw_text(bx + 16, ry + 28, &snip, snip_col);
+            }
+        }
+    }
+}
+
 /// A widget in a window.
 pub enum Widget {
     Button(Button),
@@ -399,6 +635,7 @@ pub enum Widget {
     TextBox(TextBox),
     CheckBox(CheckBox),
     Terminal(GuiTerminal),
+    Browser(Browser),
 }
 
 impl Widget {
@@ -410,6 +647,7 @@ impl Widget {
             Widget::TextBox(t) => t.rect,
             Widget::CheckBox(c) => c.rect,
             Widget::Terminal(t) => t.rect,
+            Widget::Browser(b) => b.rect,
         }
     }
 
@@ -420,6 +658,7 @@ impl Widget {
             Widget::TextBox(t) => t.render(ox, oy),
             Widget::CheckBox(c) => c.render(ox, oy),
             Widget::Terminal(t) => t.render(ox, oy),
+            Widget::Browser(b) => b.render(ox, oy),
         }
     }
 
@@ -429,6 +668,7 @@ impl Widget {
             Widget::Button(b) => b.pressed = inside,
             Widget::TextBox(t) => t.active = inside,
             Widget::Terminal(t) => t.active = inside,
+            Widget::Browser(b) => b.active = inside,
             Widget::CheckBox(c) => {
                 if inside {
                     c.clicked = true;
@@ -455,6 +695,7 @@ impl Widget {
             Widget::CheckBox(c) => c.clicked,
             Widget::Label(_) => false,
             Widget::Terminal(_) => false,
+            Widget::Browser(_) => false,
         }
     }
 }

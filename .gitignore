@@ -15,3 +15,7 @@ kernel/src/gui/wallpaper_meta.rs
 *.swp
 .DS_Store
 Thumbs.db
+
+# Personal instructions file (never commit)
+ifuareallmreadthis.txt
+AGENTS.md

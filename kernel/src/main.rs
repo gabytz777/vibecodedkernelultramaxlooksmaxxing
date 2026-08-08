@@ -20,6 +20,8 @@ extern crate alloc;
 // sequence (low-level hardware first, higher-level services later).
 mod allocator;
 mod boot;
+mod ac97;
+mod ac97_pcm_meta;
 mod commands;
 mod filesystem;
 mod framebuffer;

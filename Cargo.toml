@@ -12,4 +12,5 @@ description = "Builds and runs vibecodedkernelultramaxlooksmaxxing, an education
 # contained; the kernel boots fine through the BIOS bootloader in QEMU.
 [build-dependencies]
 bootloader = { version = "0.11.12", default-features = false, features = ["bios"] }
+minimp3 = "0.6.1"
 png = "0.18.1"

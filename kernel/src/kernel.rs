@@ -60,6 +60,7 @@ pub fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     crate::serial_println!("timer: PIT at {} Hz", crate::timer::TICKS_PER_SECOND);
     crate::keyboard::init();
     crate::serial_println!("keyboard: PS/2 ready");
+    let _ = crate::ac97::init(); // logs its own outcome
     if crate::mouse::init() {
         crate::serial_println!("mouse: PS/2 ready");
     } else {
