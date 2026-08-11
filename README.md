@@ -139,6 +139,7 @@ kernel/                       the kernel itself (no_std, freestanding)
 build.rs                      builds the kernel and creates bios.img
 src/main.rs                   QEMU launcher (cargo run)
 vibecoded-ac97/               the AC'97 audio driver, available standalone
+vibecoded-ps2/                PS/2 keyboard+mouse drivers, available standalone
 ```
 
 ## Standalone components
@@ -151,6 +152,14 @@ standalone crate is licensed under the *vibecoded-ac97 Attribution License*,
 which requires crediting that repository; the copy of the driver kept in this
 kernel is the same code and credits it accordingly (see the module docs in
 `kernel/src/ac97.rs`). See the crate's README for usage instructions.
+
+The PS/2 keyboard and mouse drivers (`kernel/src/keyboard.rs` and
+`kernel/src/mouse.rs`) are likewise released standalone as
+**<https://github.com/gabytz777/vibecoded-ps2>** under the *vibecoded-ps2
+Attribution License*. The standalone crate is kernel-agnostic (only an
+optional `log` / `idle` hook pair) and works with QEMU's default PS/2
+devices; the copies kept in this kernel are the same code and credit it in
+their module docs.
 
 ## How it works (short version)
 

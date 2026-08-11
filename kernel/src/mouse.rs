@@ -19,6 +19,10 @@
 //! The interrupt handler reassembles these bytes and queues a [`MouseEvent`]
 //! into an allocation-free ring buffer, just like the keyboard driver. The GUI
 //! toolkit polls it with [`try_read_event`].
+//!
+//! This driver is also released standalone as the `vibecoded-ps2` crate
+//! (github.com/gabytz777/vibecoded-ps2) under the vibecoded-ps2 Attribution
+//! License, which requires crediting that repository.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 

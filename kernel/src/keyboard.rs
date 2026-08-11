@@ -11,6 +11,10 @@
 //!
 //! The keyboard interrupt handler pushes events into a small, allocation-free
 //! ring buffer; the terminal polls it with [`read_key`] / [`try_read_key`].
+//!
+//! This driver is also released standalone as the `vibecoded-ps2` crate
+//! (github.com/gabytz777/vibecoded-ps2) under the vibecoded-ps2 Attribution
+//! License, which requires crediting that repository.
 
 use spin::Mutex;
 use x86_64::instructions::port::Port;
