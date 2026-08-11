@@ -140,6 +140,7 @@ build.rs                      builds the kernel and creates bios.img
 src/main.rs                   QEMU launcher (cargo run)
 vibecoded-ac97/               the AC'97 audio driver, available standalone
 vibecoded-ps2/                PS/2 keyboard+mouse drivers, available standalone
+kernel/src/gui/               win9x-style desktop env, available standalone
 ```
 
 ## Standalone components
@@ -160,6 +161,16 @@ Attribution License*. The standalone crate is kernel-agnostic (only an
 optional `log` / `idle` hook pair) and works with QEMU's default PS/2
 devices; the copies kept in this kernel are the same code and credit it in
 their module docs.
+
+The whole GUI desktop (`kernel/src/gui/`: window manager, widgets and the
+demo apps) is extracted standalone as
+**<https://github.com/gabytz777/vibecoded-desktop>** under the
+*vibecoded-desktop Attribution License*. The standalone crate is
+freestanding (`no_std`) and talks to its host only through a `Host` trait,
+with the PS/2 event types provided by *vibecoded-ps2*; a host that
+just supplies pixels still gets a working desktop. The copies kept in this
+kernel are the same code and credit it in the module docs of
+`kernel/src/gui/mod.rs`.
 
 ## How it works (short version)
 

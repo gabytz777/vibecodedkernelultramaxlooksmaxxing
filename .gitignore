@@ -22,3 +22,5 @@ Thumbs.db
 # Personal instructions file (never commit)
 ifuareallmreadthis.txt
 AGENTS.md
+
+*.log

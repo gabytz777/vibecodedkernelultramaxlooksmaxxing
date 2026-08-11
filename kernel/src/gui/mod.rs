@@ -15,6 +15,10 @@
 //!
 //! The design language lives in [`theme`] (palette + bevels) and the
 //! interactive pieces in [`widgets`].
+//!
+//! This module is also released standalone as the `vibecoded-desktop` crate
+//! (github.com/gabytz777/vibecoded-desktop) under the vibecoded-desktop
+//! Attribution License, which requires crediting that repository.
 
 pub mod theme;
 pub mod widgets;
