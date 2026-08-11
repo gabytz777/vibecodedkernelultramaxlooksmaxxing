@@ -4,6 +4,10 @@
 //! emulation. The driver plays one embedded PCM clip (the "faaah" sound)
 //! through the controller's native audio bus master (NABM) DMA.
 //!
+//! This driver is also released standalone as the `vibecoded-ac97` crate
+//! (github.com/gabytz777/vibecoded-ac97) under the vibecoded-ac97
+//! Attribution License, which requires crediting that repository.
+//!
 //! DMA buffers must live at *known physical addresses*. The kernel image is
 //! not identity-mapped (its ELF segments have page-alignment gaps between
 //! virtual and file offsets), so the driver allocates raw physical frames

@@ -16,6 +16,9 @@ kernel/src/gui/wallpaper_meta.rs
 .DS_Store
 Thumbs.db
 
+# Extracted standalone crate (now its own repo at github.com/gabytz777/vibecoded-ac97)
+/vibecoded-ac97/
+
 # Personal instructions file (never commit)
 ifuareallmreadthis.txt
 AGENTS.md

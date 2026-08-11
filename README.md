@@ -138,7 +138,19 @@ kernel/                       the kernel itself (no_std, freestanding)
     utils.rs                  cpuid, parsing, ring buffer
 build.rs                      builds the kernel and creates bios.img
 src/main.rs                   QEMU launcher (cargo run)
+vibecoded-ac97/               the AC'97 audio driver, available standalone
 ```
+
+## Standalone components
+
+The AC'97 audio driver (`kernel/src/ac97.rs`) is also released as its own
+repository: **<https://github.com/gabytz777/vibecoded-ac97>**. It is
+kernel-agnostic: any `no_std` x86_64 kernel can use it by installing a few
+platform hooks (frame allocator, direct-map translation, logging). The
+standalone crate is licensed under the *vibecoded-ac97 Attribution License*,
+which requires crediting that repository; the copy of the driver kept in this
+kernel is the same code and credits it accordingly (see the module docs in
+`kernel/src/ac97.rs`). See the crate's README for usage instructions.
 
 ## How it works (short version)
 
