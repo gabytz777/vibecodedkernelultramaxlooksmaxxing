@@ -636,6 +636,8 @@ pub enum Widget {
     CheckBox(CheckBox),
     Terminal(GuiTerminal),
     Browser(Browser),
+    Explorer(Explorer),
+    Notepad(Notepad),
 }
 
 impl Widget {
@@ -648,6 +650,37 @@ impl Widget {
             Widget::CheckBox(c) => c.rect,
             Widget::Terminal(t) => t.rect,
             Widget::Browser(b) => b.rect,
+            Widget::Explorer(e) => e.rect,
+            Widget::Notepad(n) => n.rect,
+        }
+    }
+
+    /// Stretches the "content" widgets (terminal, browser, explorer, notepad)
+    /// to fill a client area of `cw x ch` after a window resize. Fixed widgets
+    /// (buttons, ...) keep their positions, matching classic win9x behavior.
+    pub fn resize_content(&mut self, cw: usize, ch: usize) {
+        match self {
+            Widget::Terminal(t) => {
+                let w = cw.saturating_sub(16);
+                let h = ch.saturating_sub(16);
+                t.rect = Rect::new(8, 8, w.max(1), h.max(1));
+            }
+            Widget::Browser(b) => {
+                let w = cw.saturating_sub(16);
+                let h = ch.saturating_sub(16);
+                b.rect = Rect::new(8, 8, w.max(1), h.max(1));
+            }
+            Widget::Explorer(e) => {
+                let w = cw.saturating_sub(16);
+                let h = ch.saturating_sub(16);
+                e.rect = Rect::new(8, 8, w.max(1), h.max(1));
+            }
+            Widget::Notepad(n) => {
+                let w = cw.saturating_sub(16);
+                let h = ch.saturating_sub(16);
+                n.rect = Rect::new(8, 8, w.max(1), h.max(1));
+            }
+            _ => {}
         }
     }
 
@@ -659,43 +692,437 @@ impl Widget {
             Widget::CheckBox(c) => c.render(ox, oy),
             Widget::Terminal(t) => t.render(ox, oy),
             Widget::Browser(b) => b.render(ox, oy),
+            Widget::Explorer(e) => e.render(ox, oy),
+            Widget::Notepad(n) => n.render(ox, oy),
         }
     }
 
-    /// Handles a press inside the widget.
-    pub fn press(&mut self, inside: bool) {
+    /// Handles a press at `(px, py)` (window-client coordinates).
+    pub fn press(&mut self, px: usize, py: usize) {
+        let inside = self.rect().contains(px, py);
         match self {
             Widget::Button(b) => b.pressed = inside,
             Widget::TextBox(t) => t.active = inside,
             Widget::Terminal(t) => t.active = inside,
             Widget::Browser(b) => b.active = inside,
+            Widget::Notepad(n) => n.active = inside,
             Widget::CheckBox(c) => {
                 if inside {
                     c.clicked = true;
                 }
             }
+            Widget::Explorer(e) => e.press_at(px, py),
             Widget::Label(_) => {}
         }
     }
 
-    /// Handles a release. Returns the latched click state.
-    pub fn release(&mut self, inside: bool) -> bool {
+    /// Handles a release at `(px, py)` (window-client coordinates). Returns
+    /// whether the release happened inside this widget.
+    pub fn release(&mut self, px: usize, py: usize) -> bool {
+        let inside = self.rect().contains(px, py);
         match self {
             Widget::Button(b) => {
                 if b.pressed && inside {
                     b.clicked = true;
-                    b.pressed = false;
-                    true
-                } else {
-                    b.pressed = false;
-                    false
                 }
+                b.pressed = false;
+                inside
             }
             Widget::TextBox(_) => false,
             Widget::CheckBox(c) => c.clicked,
             Widget::Label(_) => false,
             Widget::Terminal(_) => false,
             Widget::Browser(_) => false,
+            Widget::Explorer(_) => false,
+            Widget::Notepad(_) => false,
         }
+    }
+}
+
+// --- File explorer ---------------------------------------------------------
+
+/// Height of a row in the explorer list.
+const EXPLORER_ROW_H: usize = 16;
+/// Height of the path header above the list.
+const EXPLORER_HEADER_H: usize = 22;
+
+/// One entry shown in the explorer list.
+pub struct ExplorerEntry {
+    pub is_dir: bool,
+    pub name: String,
+    pub size: usize,
+    /// Row 0 of the list (the `..` entry, only outside `/`).
+    pub is_parent: bool,
+}
+
+/// A file explorer: navigates the kernel's ramfs with the mouse. Directories
+/// open in place; files latch an [`Explorer::open_request`] that the window
+/// manager turns into a Notepad window.
+pub struct Explorer {
+    pub rect: Rect,
+    /// The directory currently shown.
+    pub cwd: String,
+    /// The entries of `cwd` (plus the `..` row).
+    pub entries: Vec<ExplorerEntry>,
+    /// The row under the cursor on the last press.
+    pub selected: Option<usize>,
+    /// Latched full path of a file the user clicked, for the WM to open.
+    pub open_request: Option<String>,
+}
+
+impl Explorer {
+    pub fn new(x: usize, y: usize, w: usize, h: usize) -> Self {
+        let mut e = Explorer {
+            rect: Rect::new(x, y, w, h),
+            cwd: String::from("/"),
+            entries: Vec::new(),
+            selected: None,
+            open_request: None,
+        };
+        e.reload();
+        e
+    }
+
+    /// Re-reads the current directory from the filesystem.
+    pub fn reload(&mut self) {
+        self.entries.clear();
+        if self.cwd != "/" {
+            self.entries.push(ExplorerEntry {
+                is_dir: true,
+                name: String::from(".."),
+                size: 0,
+                is_parent: true,
+            });
+        }
+        if let Ok(list) = crate::filesystem::list(&self.cwd) {
+            for m in list {
+                self.entries.push(ExplorerEntry {
+                    is_dir: m.kind == crate::filesystem::EntryKind::Directory,
+                    name: m.name,
+                    size: m.size,
+                    is_parent: false,
+                });
+            }
+        }
+    }
+
+    /// The full path of entry index `i` (or its parent when it is `..`).
+    fn path_of(&self, i: usize) -> String {
+        let entry = &self.entries[i];
+        if entry.is_parent {
+            let comps: Vec<&str> = self.cwd.split('/').filter(|c| !c.is_empty()).collect();
+            let parent = &comps[..comps.len().saturating_sub(1)];
+            if parent.is_empty() {
+                String::from("/")
+            } else {
+                alloc::format!("/{}", parent.join("/"))
+            }
+        } else if self.cwd == "/" {
+            alloc::format!("/{}", entry.name)
+        } else {
+            alloc::format!("{}/{}", self.cwd, entry.name)
+        }
+    }
+
+    /// Handles a press inside the widget: enters directories, latches file
+    /// open requests.
+    pub fn press_at(&mut self, px: usize, py: usize) {
+        crate::klog!("explorer: press_at client ({px},{py}) cwd={}", self.cwd);
+        if !self.rect.contains(px, py) || py < self.rect.y + EXPLORER_HEADER_H {
+            return;
+        }
+        let row = (py.saturating_sub(self.rect.y + EXPLORER_HEADER_H)) / EXPLORER_ROW_H;
+        if row >= self.entries.len() {
+            self.selected = Some(row);
+            return;
+        }
+        self.selected = Some(row);
+        let entry_idx = row;
+        crate::klog!("explorer: row {row} entry={}", self.entries[row].name);
+        if self.entries[entry_idx].is_dir {
+            let dest = self.path_of(entry_idx);
+            crate::klog!("explorer: dir -> {dest}");
+            if dest != self.cwd {
+                self.cwd = dest;
+                self.reload();
+            }
+        } else {
+            let req = self.path_of(entry_idx);
+            crate::klog!("explorer: file -> {req}");
+            self.open_request = Some(req);
+        }
+    }
+
+    /// Events the window manager polls each frame.
+    pub fn take_open_request(&mut self) -> Option<String> {
+        self.open_request.take()
+    }
+
+    pub fn render(&self, ox: usize, oy: usize) {
+        let bx = ox + self.rect.x;
+        let by = oy + self.rect.y;
+        let (w, h) = (self.rect.w, self.rect.h);
+        t::fill(bx, by, w, h, t::WHITE);
+        t::draw_bevel(bx, by, w, h, false);
+        // Path header.
+        t::fill(bx, by, w, EXPLORER_HEADER_H, t::FACE);
+        t::fill(bx, by + EXPLORER_HEADER_H - 1, w, 1, t::SHADOW);
+        t::draw_text(bx + 5, by + EXPLORER_HEADER_H / 2 - t::FONT_H / 2, &self.cwd, t::TITLE_ACTIVE);
+        // Entry list.
+        for (i, entry) in self.entries.iter().enumerate() {
+            let ry = by + EXPLORER_HEADER_H + i * EXPLORER_ROW_H;
+            if ry + EXPLORER_ROW_H > by + h {
+                break;
+            }
+            if self.selected == Some(i) {
+                t::fill(bx + 2, ry, w - 4, EXPLORER_ROW_H - 2, t::Color(0x00, 0x00, 0x60));
+            }
+            let name = if entry.is_dir {
+                alloc::format!("{}/", entry.name)
+            } else {
+                entry.name.clone()
+            };
+            let color = if entry.is_dir {
+                t::Color(0x00, 0x00, 0x80)
+            } else {
+                t::BLACK
+            };
+            let (tx, tc) = if self.selected == Some(i) {
+                (t::WHITE, t::WHITE)
+            } else {
+                (color, color)
+            };
+            t::draw_text(bx + 6, ry + 4, &name, tx);
+            if !entry.is_dir {
+                let size = alloc::format!("{} B", entry.size);
+                let sx = bx + w - t::text_width(&size) - 8;
+                t::draw_text(sx, ry + 4, &size, tc);
+            }
+        }
+    }
+}
+
+// --- Notepad ---------------------------------------------------------------
+
+/// A minimal multi-line text editor: opens one file, supports typing,
+/// Enter/Backspace/Delete/arrow keys and saving back through the filesystem.
+pub struct Notepad {
+    pub rect: Rect,
+    /// Path of the open file.
+    pub path: String,
+    /// Whether this editor receives keyboard input.
+    pub active: bool,
+    /// `true` once the user changed something since the last save.
+    pub modified: bool,
+    lines: Vec<String>,
+    cursor_row: usize,
+    cursor_col: usize,
+    scroll: usize,
+}
+
+impl Notepad {
+    pub fn new(path: &str, x: usize, y: usize, w: usize, h: usize) -> Self {
+        let mut n = Notepad {
+            rect: Rect::new(x, y, w, h),
+            path: path.into(),
+            active: false,
+            modified: false,
+            lines: Vec::new(),
+            cursor_row: 0,
+            cursor_col: 0,
+            scroll: 0,
+        };
+        n.open();
+        n
+    }
+
+    /// Loads `path` into the editor (startup or after a save elsewhere).
+    pub fn open(&mut self) {
+        let text = crate::filesystem::read_string(&self.path).unwrap_or_else(|_| {
+            String::from("(cannot read the file — it may not exist yet)")
+        });
+        self.lines = text.split('\n').map(|l| l.to_string()).collect();
+        self.cursor_row = 0;
+        self.cursor_col = 0;
+        self.scroll = 0;
+        self.modified = false;
+    }
+
+    /// Writes the buffer back to `self.path`.
+    pub fn save(&mut self) {
+        let data = self.lines.join("\n");
+        let _ = crate::filesystem::write_file(&self.path, data.as_bytes());
+        self.modified = false;
+    }
+
+    // --- Editing -----------------------------------------------------------
+
+    pub fn insert_char(&mut self, c: char) {
+        let row = self.cursor_row.min(self.lines.len().saturating_sub(1));
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+        let col = self.cursor_col.min(self.lines[row].len());
+        self.lines[row].insert(col, c);
+        self.cursor_col = col + 1;
+        self.modified = true;
+        crate::klog!("notepad: insert '{c}' -> modified={} line0={}", self.modified, self.lines[0]);
+        self.ensure_visible();
+    }
+
+    pub fn newline(&mut self) {
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+        }
+        let row = self.cursor_row.min(self.lines.len() - 1);
+        let col = self.cursor_col.min(self.lines[row].len());
+        let rest = self.lines[row].split_off(col);
+        self.lines.insert(row + 1, rest);
+        self.cursor_row = row + 1;
+        self.cursor_col = 0;
+        self.modified = true;
+        self.ensure_visible();
+    }
+
+    pub fn backspace(&mut self) {
+        if self.lines.is_empty() {
+            return;
+        }
+        let row = self.cursor_row.min(self.lines.len() - 1);
+        let col = self.cursor_col.min(self.lines[row].len());
+        if col > 0 {
+            self.lines[row].remove(col - 1);
+            self.cursor_col = col - 1;
+        } else if row > 0 {
+            let prev_len = self.lines[row - 1].len();
+            let tail = self.lines.remove(row);
+            self.lines[row - 1].push_str(&tail);
+            self.cursor_row = row - 1;
+            self.cursor_col = prev_len;
+        }
+        self.modified = true;
+        self.ensure_visible();
+    }
+
+    pub fn delete(&mut self) {
+        if self.lines.is_empty() {
+            return;
+        }
+        let row = self.cursor_row.min(self.lines.len() - 1);
+        let col = self.cursor_col.min(self.lines[row].len());
+        if col < self.lines[row].len() {
+            self.lines[row].remove(col);
+        } else if row + 1 < self.lines.len() {
+            let tail = self.lines.remove(row + 1);
+            self.lines[row].push_str(&tail);
+        }
+        self.modified = true;
+        self.ensure_visible();
+    }
+
+    pub fn cursor_left(&mut self) {
+        let row = self.cursor_row.min(self.lines.len().saturating_sub(1));
+        if self.cursor_col > 0 {
+            self.cursor_col -= 1;
+        } else if row > 0 {
+            self.cursor_row = row - 1;
+            self.cursor_col = self.lines[row - 1].len();
+        }
+        self.ensure_visible();
+    }
+
+    pub fn cursor_right(&mut self) {
+        if self.lines.is_empty() {
+            return;
+        }
+        let row = self.cursor_row.min(self.lines.len() - 1);
+        if self.cursor_col < self.lines[row].len() {
+            self.cursor_col += 1;
+        } else if row + 1 < self.lines.len() {
+            self.cursor_row = row + 1;
+            self.cursor_col = 0;
+        }
+        self.ensure_visible();
+    }
+
+    pub fn cursor_up(&mut self) {
+        if self.cursor_row > 0 {
+            self.cursor_row -= 1;
+        }
+        let row = self.cursor_row.min(self.lines.len().saturating_sub(1));
+        if !self.lines.is_empty() {
+            self.cursor_col = self.cursor_col.min(self.lines[row].len());
+        }
+        self.ensure_visible();
+    }
+
+    pub fn cursor_down(&mut self) {
+        if self.cursor_row + 1 < self.lines.len() {
+            self.cursor_row += 1;
+        }
+        let row = self.cursor_row.min(self.lines.len().saturating_sub(1));
+        if !self.lines.is_empty() {
+            self.cursor_col = self.cursor_col.min(self.lines[row].len());
+        }
+        self.ensure_visible();
+    }
+
+    pub fn home(&mut self) {
+        self.cursor_col = 0;
+        self.ensure_visible();
+    }
+
+    pub fn end(&mut self) {
+        let row = self.cursor_row.min(self.lines.len().saturating_sub(1));
+        if !self.lines.is_empty() {
+            self.cursor_col = self.lines[row].len();
+        }
+        self.ensure_visible();
+    }
+
+    /// Scrolls the view so the cursor stays inside the visible rows.
+    fn ensure_visible(&mut self) {
+        let vis = self.rect.h.saturating_sub(18) / t::FONT_H;
+        if self.cursor_row < self.scroll {
+            self.scroll = self.cursor_row;
+        } else if self.cursor_row >= self.scroll + vis {
+            self.scroll = self.cursor_row.saturating_sub(vis) + 1;
+        }
+    }
+
+    pub fn render(&self, ox: usize, oy: usize) {
+        let bx = ox + self.rect.x;
+        let by = oy + self.rect.y;
+        let (w, h) = (self.rect.w, self.rect.h);
+        t::fill(bx, by, w, h, t::WHITE);
+        t::draw_bevel(bx, by, w, h, false);
+        let top = by + 4;
+        let bottom = by + h - 14;
+        for (i, line) in self.lines.iter().enumerate().skip(self.scroll) {
+            let y = top + (i - self.scroll) * t::FONT_H;
+            if y + t::FONT_H > bottom {
+                break;
+            }
+            if self.active && i == self.cursor_row {
+                // The line with the cursor is inverted so the caret is clear.
+                let col = self.cursor_col.min(line.len());
+                let text = line.clone();
+                t::draw_text(bx + 6, y, &text, t::BLACK);
+                let cx = bx + 6 + col * t::FONT_W;
+                t::fill(cx, y, t::FONT_W, t::FONT_H, t::BLACK);
+                let ch = line.chars().nth(col).unwrap_or(' ');
+                let glyph = crate::framebuffer::glyph(ch);
+                crate::framebuffer::draw_glyph(cx, y, glyph, (255, 255, 255), (0, 0, 0));
+            } else {
+                t::draw_text(bx + 6, y, line, t::BLACK);
+            }
+        }
+        // Status bar: path + modified marker.
+        t::fill(bx, by + h - 14, w, 14, t::FACE);
+        t::fill(bx, by + h - 15, w, 1, t::SHADOW);
+        let star = if self.modified { " *" } else { "" };
+        let status = alloc::format!("{}{}", self.path, star);
+        crate::klog!("notepad: status '{}' draws at ({bx},{}) text-y {}", status, by + h - 14, by + h - 12);
+        t::draw_text(bx + 5, by + h - 12, &status, t::TITLE_ACTIVE);
     }
 }

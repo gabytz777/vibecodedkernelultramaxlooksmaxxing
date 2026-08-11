@@ -37,6 +37,43 @@ static PRESENT: AtomicUsize = AtomicUsize::new(0);
 /// The framebuffer, if any.
 static FRAMEBUFFER: Once<Framebuffer> = Once::new();
 
+// Optional clip rectangle (x, y, w, h). When `CLIP_ON` is non-zero, every
+// pixel written outside the rectangle is silently dropped. The GUI uses this
+// to keep widget content inside a window's client area while it is resized.
+static CLIP_ON: AtomicUsize = AtomicUsize::new(0);
+static CLIP_X: AtomicUsize = AtomicUsize::new(0);
+static CLIP_Y: AtomicUsize = AtomicUsize::new(0);
+static CLIP_W: AtomicUsize = AtomicUsize::new(0);
+static CLIP_H: AtomicUsize = AtomicUsize::new(0);
+
+/// Restricts drawing to the rectangle `(x, y, w, h)`. Call [`clear_clip`] to
+/// lift the restriction.
+pub fn set_clip(x: usize, y: usize, w: usize, h: usize) {
+    CLIP_X.store(x, Ordering::Relaxed);
+    CLIP_Y.store(y, Ordering::Relaxed);
+    CLIP_W.store(w, Ordering::Relaxed);
+    CLIP_H.store(h, Ordering::Relaxed);
+    CLIP_ON.store(1, Ordering::Relaxed);
+}
+
+/// Removes any active clip region (all of the framebuffer is drawable again).
+pub fn clear_clip() {
+    CLIP_ON.store(0, Ordering::Relaxed);
+}
+
+/// Returns the active clip region, or `None` when no clipping is in effect.
+fn clip_region() -> Option<(usize, usize, usize, usize)> {
+    if CLIP_ON.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    Some((
+        CLIP_X.load(Ordering::Relaxed),
+        CLIP_Y.load(Ordering::Relaxed),
+        CLIP_W.load(Ordering::Relaxed),
+        CLIP_H.load(Ordering::Relaxed),
+    ))
+}
+
 /// Extracts the framebuffer from `boot_info`, if present.
 ///
 /// Returns `true` if a framebuffer is available, `false` otherwise.
@@ -93,6 +130,11 @@ pub fn put_pixel(x: usize, y: usize, r: u8, g: u8, b: u8) {
     if x >= fb.info.width || y >= fb.info.height {
         return;
     }
+    if let Some((cx, cy, cw, ch)) = clip_region() {
+        if x < cx || y < cy || x >= cx + cw || y >= cy + ch {
+            return;
+        }
+    }
     let index = y * pitch_bytes() + x * fb.info.bytes_per_pixel;
     unsafe {
         let ptr = (fb.base as *mut u8).add(index);
@@ -125,15 +167,29 @@ pub fn fill_rect(x: usize, y: usize, w: usize, h: usize, r: u8, g: u8, b: u8) {
     if x >= fb.info.width || y >= fb.info.height {
         return;
     }
-    let w = w.min(fb.info.width - x);
-    let h = h.min(fb.info.height - y);
+    let mut w = w.min(fb.info.width - x);
+    let mut h = h.min(fb.info.height - y);
+    let (fx, fy) = if let Some((cx, cy, cw, ch)) = clip_region() {
+        let x0 = x.max(cx);
+        let y0 = y.max(cy);
+        let x1 = (x + w).min(cx + cw);
+        let y1 = (y + h).min(cy + ch);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        w = x1 - x0;
+        h = y1 - y0;
+        (x0, y0)
+    } else {
+        (x, y)
+    };
     if w == 0 || h == 0 {
         return;
     }
     let bpp = fb.info.bytes_per_pixel;
     let stride = pitch_bytes();
-    for row in y..(y + h) {
-        let mut ptr = unsafe { (fb.base as *mut u8).add(row * stride + x * bpp) };
+    for row in fy..(fy + h) {
+        let mut ptr = unsafe { (fb.base as *mut u8).add(row * stride + fx * bpp) };
         for _ in 0..w {
             unsafe {
                 match fb.info.pixel_format {

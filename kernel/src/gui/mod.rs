@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 use spin::Mutex;
 
 use crate::gui::theme as t;
-use crate::gui::widgets::{Browser, Button, CheckBox, GuiTerminal, Label, TextBox, Widget};
+use crate::gui::widgets::{Browser, Button, CheckBox, Explorer, GuiTerminal, Label, Notepad, TextBox, Widget};
 use crate::keyboard::{KeyEvent, KeyKind};
 use crate::mouse::MouseEvent;
 
@@ -43,13 +43,20 @@ const BTN_H: usize = 16;
 const TASKBAR_H: usize = 26;
 /// Width of the "VIBE" start button.
 const START_W: usize = 52;
+/// Smallest a window can be resized to.
+const MIN_W: usize = 160;
+const MIN_H: usize = 110;
+/// Size of the bottom-right resize corner.
+const RESIZE_CORNER: usize = 16;
+/// Thickness of the right/bottom resize edges.
+const RESIZE_EDGE: usize = 9;
 
 // Widget ids used by the demo applications.
 const BTN_CLICK_ME: u32 = 1;
-const BTN_NEW_NOTE: u32 = 2;
 const BTN_OK: u32 = 3;
 const BTN_BROWSER_SEARCH: u32 = 4;
 const BTN_BROWSER_HOME: u32 = 5;
+const BTN_NOTEPAD_SAVE: u32 = 6;
 const LABEL_COUNTER: u32 = 20;
 const LABEL_ECHO: u32 = 21;
 
@@ -69,6 +76,12 @@ pub struct Window {
     /// Mouse offset within the title bar at drag start.
     pub drag_off_x: isize,
     pub drag_off_y: isize,
+    /// Being resized by dragging an edge or the bottom-right corner.
+    pub resizing: bool,
+    /// Mouse offset from the right edge of the window at resize start.
+    pub resize_off_x: isize,
+    /// Mouse offset from the bottom edge of the window at resize start.
+    pub resize_off_y: isize,
 }
 
 impl Window {
@@ -86,6 +99,9 @@ impl Window {
             dragging: false,
             drag_off_x: 0,
             drag_off_y: 0,
+            resizing: false,
+            resize_off_x: 0,
+            resize_off_y: 0,
         }
     }
 
@@ -116,6 +132,29 @@ impl Window {
             && py < self.y + 2 + BTN_H
     }
 
+    /// The resize zone hit by `(px, py)`, if any: the bottom-right corner,
+    /// the right edge, or the bottom edge (classic win9x affordances). The
+    /// corner wins over the edges; the edges never overlap the title bar.
+    fn resize_zone(&self, px: usize, py: usize) -> Option<ResizeZone> {
+        let in_x = px >= self.x && px < self.x + self.w;
+        let in_y = py >= self.y + TITLEBAR_H && py < self.y + self.h;
+        if !in_x || !in_y {
+            return None;
+        }
+        let corner_x = px >= self.x + self.w - RESIZE_CORNER;
+        let corner_y = py >= self.y + self.h - RESIZE_CORNER;
+        if corner_x && corner_y {
+            return Some(ResizeZone::Corner);
+        }
+        if px >= self.x + self.w - RESIZE_EDGE {
+            return Some(ResizeZone::RightEdge);
+        }
+        if py >= self.y + self.h - RESIZE_EDGE {
+            return Some(ResizeZone::BottomEdge);
+        }
+        None
+    }
+
     /// Draws the window frame, title bar and all widgets.
     fn render(&self, active: bool) {
         let (x, y, w, h) = (self.x, self.y, self.w, self.h);
@@ -143,10 +182,38 @@ impl Window {
         // Client area.
         let (ox, oy) = self.client_origin();
         t::fill(ox, oy, w, h - TITLEBAR_H, t::WHITE);
+        // Clip widget drawing to the client area so window resizes never let
+        // content spill over the frame.
+        crate::framebuffer::set_clip(ox + 1, oy + 1, w - 2, h - TITLEBAR_H - 2);
         for widget in &self.widgets {
             widget.render(ox, oy);
         }
+        crate::framebuffer::clear_clip();
+
+        // Resize grip in the bottom-right corner.
+        if w >= RESIZE_CORNER && h >= RESIZE_CORNER {
+            let (gx, gy) = (x + w - RESIZE_CORNER, y + h - RESIZE_CORNER);
+            t::draw_bevel(gx, gy, RESIZE_CORNER, RESIZE_CORNER, false);
+            let (gx, gy) = (gx as isize, gy as isize);
+            t::draw_line(gx + 3, gy + RESIZE_CORNER as isize - 4, gx + RESIZE_CORNER as isize - 4, gy + 3, t::DARK);
+            t::draw_line(gx + 2, gy + RESIZE_CORNER as isize - 3, gx + RESIZE_CORNER as isize - 3, gy + 2, t::LIGHT);
+            t::draw_line(gx + 6, gy + RESIZE_CORNER as isize - 4, gx + RESIZE_CORNER as isize - 4, gy + 6, t::DARK);
+            t::draw_line(gx + 5, gy + RESIZE_CORNER as isize - 3, gx + RESIZE_CORNER as isize - 3, gy + 5, t::LIGHT);
+            t::draw_line(gx + 10, gy + RESIZE_CORNER as isize - 4, gx + RESIZE_CORNER as isize - 4, gy + 10, t::DARK);
+            t::draw_line(gx + 9, gy + RESIZE_CORNER as isize - 3, gx + RESIZE_CORNER as isize - 3, gy + 9, t::LIGHT);
+        }
     }
+}
+
+/// Where on the window frame a resize was started.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResizeZone {
+    /// The drag starts from the bottom-right corner (resizes both axes).
+    Corner,
+    /// The drag starts from the right edge (width only).
+    RightEdge,
+    /// The drag starts from the bottom edge (height only).
+    BottomEdge,
 }
 
 /// What the user clicked on in the taskbar.
@@ -168,6 +235,10 @@ pub struct Desktop {
     prev_cursor_y: isize,
     left_down: bool,
     dragging: bool,
+    /// Set while a window is being resized from an edge or the corner.
+    resizing: bool,
+    /// Which part of the frame the resize started from.
+    resize_zone: Option<ResizeZone>,
     focus: Option<usize>,
     dirty: bool,
     /// Set when only the cursor moved (no full redraw needed).
@@ -175,8 +246,12 @@ pub struct Desktop {
     running: bool,
     /// Demo state: number of "Click me" presses.
     click_count: u32,
-    /// Demo state: how many note windows have been created.
-    note_count: u32,
+    /// Current position of each desktop icon (draggable with the mouse).
+    icon_pos: Vec<(usize, usize)>,
+    /// An icon being dragged: (index, cursor offset within the icon cell).
+    icon_drag: Option<(usize, isize, isize)>,
+    /// Cursor position where an icon drag started (to detect plain clicks).
+    icon_drag_origin: (isize, isize),
     /// The last fully-rendered frame *without* the cursor (RGB888), used to
     /// erase the cursor cheaply when only it moved.
     backing: Option<Vec<u8>>,
@@ -210,12 +285,16 @@ impl Desktop {
             prev_cursor_y: cy,
             left_down: false,
             dragging: false,
+            resizing: false,
+            resize_zone: None,
             focus: None,
             dirty: true,
             cursor_dirty: false,
             running: true,
             click_count: 0,
-            note_count: 0,
+            icon_pos: (0..APPS.len()).map(app_icon_rect).collect(),
+            icon_drag: None,
+            icon_drag_origin: (cx, cy),
             backing: None,
             wallpaper: None,
             start_menu_open: false,
@@ -358,6 +437,18 @@ impl Desktop {
                         self.windows[idx].dragging = true;
                         self.dragging = true;
                     }
+                } else if let Some(zone) = self.windows[idx].resize_zone(px, py) {
+                    let (x, y, w, h) = (
+                        self.windows[idx].x as isize,
+                        self.windows[idx].y as isize,
+                        self.windows[idx].w as isize,
+                        self.windows[idx].h as isize,
+                    );
+                    self.windows[idx].resize_off_x = self.cursor_x - (x + w);
+                    self.windows[idx].resize_off_y = self.cursor_y - (y + h);
+                    self.windows[idx].resizing = true;
+                    self.resizing = true;
+                    self.resize_zone = Some(zone);
                 } else {
                     let (ox, oy) = self.windows[idx].client_origin();
                     if px >= ox && py >= oy {
@@ -365,15 +456,31 @@ impl Desktop {
                     }
                 }
                 changed = true;
-            } else if let Some(app) = self.icon_at(self.cursor_x as usize, self.cursor_y as usize) {
-                self.launch_app(app);
+            } else if let Some(i) = self.icon_index_at(self.cursor_x as usize, self.cursor_y as usize) {
+                // Pressing a desktop icon starts a (possible) drag: it only
+                // launches the app if the mouse barely moved on release.
+                let (x, y) = self.icon_pos.get(i).copied().unwrap_or_else(|| app_icon_rect(i));
+                self.icon_drag = Some((i, self.cursor_x - x as isize, self.cursor_y - y as isize));
+                self.icon_drag_origin = (self.cursor_x, self.cursor_y);
                 changed = true;
             }
         } else if !left && self.left_down {
             // Button release.
             self.dragging = false;
+            self.resizing = false;
+            self.resize_zone = None;
             for w in self.windows.iter_mut() {
                 w.dragging = false;
+                w.resizing = false;
+            }
+            // Release over a desktop icon: drag ends; a click (barely any
+            // motion) launches the app.
+            if let Some((i, _, _)) = self.icon_drag.take() {
+                let dx = self.cursor_x - self.icon_drag_origin.0;
+                let dy = self.cursor_y - self.icon_drag_origin.1;
+                if dx.abs() + dy.abs() < 4 {
+                    self.launch_app(APPS[i].id);
+                }
             }
             let (px, py) = (self.cursor_x as usize, self.cursor_y as usize);
             match self.top_window_at(px, py) {
@@ -387,7 +494,7 @@ impl Desktop {
                     // Released over nothing: cancel any pressed widget.
                     if let Some(f) = self.focus {
                         for widget in self.windows[f].widgets.iter_mut() {
-                            widget.press(false);
+                            widget.release(usize::MAX, usize::MAX);
                         }
                     }
                 }
@@ -401,6 +508,42 @@ impl Desktop {
                 let max_y = (sh - TASKBAR_H as isize - win.h as isize).max(0);
                 win.x = (self.cursor_x - win.drag_off_x).clamp(0, max_x) as usize;
                 win.y = (self.cursor_y - win.drag_off_y).clamp(0, max_y) as usize;
+            }
+            changed = true;
+        } else if left && self.icon_drag.is_some() {
+            // Drag a desktop icon around (never onto the taskbar).
+            let (i, off_x, off_y) = self.icon_drag.unwrap();
+            let max_x = (sw - ICON_W as isize).max(0);
+            let max_y = (sh - TASKBAR_H as isize - ICON_H as isize).max(0);
+            let nx = (self.cursor_x - off_x).clamp(0, max_x) as usize;
+            let ny = (self.cursor_y - off_y).clamp(0, max_y) as usize;
+            if let Some(slot) = self.icon_pos.get_mut(i) {
+                if *slot != (nx, ny) {
+                    *slot = (nx, ny);
+                    changed = true;
+                }
+            }
+        } else if left && self.resizing {
+            // Resize the window: the origin stays fixed, only the bottom /
+            // right edges follow the cursor (win9x corner-style resizing).
+            if let Some(idx) = self.focus {
+                let zone = self.resize_zone;
+                let win = &mut self.windows[idx];
+                let max_w = (sw - win.x as isize).max(MIN_W as isize);
+                let max_h = (sh - TASKBAR_H as isize - win.y as isize).max(MIN_H as isize);
+                if matches!(zone, Some(ResizeZone::Corner) | Some(ResizeZone::RightEdge)) {
+                    let nw = (self.cursor_x - win.resize_off_x - win.x as isize).max(1) as usize;
+                    win.w = nw.clamp(MIN_W, max_w as usize);
+                }
+                if matches!(zone, Some(ResizeZone::Corner) | Some(ResizeZone::BottomEdge)) {
+                    let nh = (self.cursor_y - win.resize_off_y - win.y as isize).max(1) as usize;
+                    win.h = nh.clamp(MIN_H, max_h as usize);
+                }
+                let cw = win.w.saturating_sub(2);
+                let ch = win.h.saturating_sub(TITLEBAR_H).saturating_sub(2);
+                for widget in win.widgets.iter_mut() {
+                    widget.resize_content(cw, ch);
+                }
             }
             changed = true;
         }
@@ -420,16 +563,14 @@ impl Desktop {
     fn widget_press(&mut self, idx: usize, ox: usize, oy: usize, px: usize, py: usize) {
         let win = &mut self.windows[idx];
         for widget in win.widgets.iter_mut() {
-            let inside = widget.rect().contains(px - ox, py - oy);
-            widget.press(inside);
+            widget.press(px - ox, py - oy);
         }
     }
 
     fn widget_release(&mut self, idx: usize, ox: usize, oy: usize, px: usize, py: usize) {
         let win = &mut self.windows[idx];
         for widget in win.widgets.iter_mut() {
-            let inside = widget.rect().contains(px - ox, py - oy);
-            widget.release(inside);
+            widget.release(px - ox, py - oy);
         }
     }
 
@@ -472,6 +613,10 @@ impl Desktop {
                         b.insert_char(c);
                         return;
                     }
+                    Widget::Notepad(n) if n.active => {
+                        n.insert_char(c);
+                        return;
+                    }
                     _ => {}
                 }
             }
@@ -493,6 +638,10 @@ impl Desktop {
                     }
                     Widget::Browser(b) if b.active => {
                         b.backspace();
+                        return;
+                    }
+                    Widget::Notepad(n) if n.active => {
+                        n.backspace();
                         return;
                     }
                     _ => {}
@@ -527,6 +676,14 @@ impl Desktop {
                             b.cursor_left();
                         } else {
                             b.cursor_right();
+                        }
+                        return;
+                    }
+                    Widget::Notepad(n) if n.active => {
+                        if delta < 0 {
+                            n.cursor_left();
+                        } else {
+                            n.cursor_right();
                         }
                         return;
                     }
@@ -579,6 +736,21 @@ impl Desktop {
                         break;
                     }
                 }
+                if let Widget::Notepad(n) = widget {
+                    if n.active {
+                        match kind {
+                            KeyKind::Enter => n.newline(),
+                            KeyKind::ArrowUp => n.cursor_up(),
+                            KeyKind::ArrowDown => n.cursor_down(),
+                            KeyKind::Home => n.home(),
+                            KeyKind::End => n.end(),
+                            KeyKind::Delete => n.delete(),
+                            KeyKind::Tab => n.insert_char(' '),
+                            _ => {}
+                        }
+                        break;
+                    }
+                }
             }
             cmd
         };
@@ -599,7 +771,6 @@ impl Desktop {
     /// Reacts to latched widget events (the "application layer").
     fn process_app_events(&mut self) {
         let mut any = false;
-        let mut spawn_note = false;
         for wi in 0..self.windows.len() {
             let mut clicked = false;
             let mut close_this = false;
@@ -608,6 +779,8 @@ impl Desktop {
             let mut echo = None;
             let mut browser_search = false;
             let mut browser_home = false;
+            let mut notepad_save = false;
+            let mut explorer_open = None;
             {
                 let win = &mut self.windows[wi];
                 for widget in win.widgets.iter_mut() {
@@ -616,10 +789,10 @@ impl Desktop {
                             b.clicked = false;
                             match b.id {
                                 BTN_CLICK_ME => clicked = true,
-                                BTN_NEW_NOTE => spawn_note = true,
                                 BTN_OK => close_this = true,
                                 BTN_BROWSER_SEARCH => browser_search = true,
                                 BTN_BROWSER_HOME => browser_home = true,
+                                BTN_NOTEPAD_SAVE => notepad_save = true,
                                 _ => {}
                             }
                         }
@@ -632,7 +805,20 @@ impl Desktop {
                             tb.changed = false;
                             echo = Some(tb.text.clone());
                         }
+                        Widget::Explorer(e) => {
+                            if let Some(path) = e.take_open_request() {
+                                explorer_open = Some(path);
+                            }
+                        }
                         _ => {}
+                    }
+                }
+                if notepad_save {
+                    any = true;
+                    for widget in win.widgets.iter_mut() {
+                        if let Widget::Notepad(n) = widget {
+                            n.save();
+                        }
                     }
                 }
                 if browser_search {
@@ -687,9 +873,10 @@ impl Desktop {
                 self.click_count += 1;
                 self.set_label(wi, LABEL_COUNTER, &alloc::format!("Clicked {} times", self.click_count));
             }
-        }
-        if spawn_note {
-            self.spawn_note_window();
+            if let Some(path) = explorer_open {
+                any = true;
+                self.open_notepad(&path);
+            }
         }
         if any {
             self.dirty = true;
@@ -710,27 +897,71 @@ impl Desktop {
 
     // --- Window lifecycle --------------------------------------------------
 
-    fn spawn_note_window(&mut self) {
-        self.note_count += 1;
-        let (w, h) = (300usize, 150usize);
+    /// Raises an existing Notepad showing `path`, or spawns a new one.
+    /// Returns the new window index (or `None` if one was already open).
+    fn open_notepad(&mut self, path: &str) -> Option<usize> {
+        crate::klog!("gui: open_notepad {path}");
+        for i in 0..self.windows.len() {
+            let same = self.windows[i].widgets.iter().any(|w| {
+                matches!(w, Widget::Notepad(n) if n.path == path)
+            });
+            if same {
+                self.bring_to_front(i);
+                self.windows[i].minimized = false;
+                self.focus = Some(i);
+                return None;
+            }
+        }
+        Some(self.spawn_notepad_window(path))
+    }
+
+    fn spawn_notepad_window(&mut self, path: &str) -> usize {
+        let (w, h) = (480usize, 340usize);
         let sw = crate::framebuffer::width();
         let sh = crate::framebuffer::height();
-        let mut x = 80 + (self.note_count % 6) as usize * 24;
-        let mut y = 70 + (self.note_count % 6) as usize * 20;
-        if x + w > sw {
-            x = sw.saturating_sub(w + 8);
+        let mut x = 120;
+        let mut y = 60;
+        loop {
+            // Stack new notepads so they don't fully overlap existing ones.
+            let overlaps = self.windows.iter().any(|win| {
+                win.x < x + w && x < win.x + win.w && win.y < y + h && y < win.y + win.h
+            });
+            if !overlaps {
+                break;
+            }
+            x += 24;
+            y += 20;
+            let (max_x, max_y) = (
+                sw.saturating_sub(w + 8),
+                sh.saturating_sub(TASKBAR_H + h + 8),
+            );
+            if x > max_x || y > max_y {
+                x = (self.windows.len() % 4) * 40 % (max_x + 1);
+                y = (self.windows.len() % 3) * 30 % (max_y + 1);
+                break;
+            }
         }
-        if y + h + TASKBAR_H > sh {
-            y = sh.saturating_sub(TASKBAR_H + h + 8);
+        let mut win = Window::new(&alloc::format!("Notepad - {path}"), x, y, w, h);
+        crate::klog!("gui: notepad window at ({x},{y}) {w}x{h}");
+        win.base_title = String::from("Notepad");
+        win.widgets.push(Widget::Notepad(Notepad::new(path, 8, 8, w - 16, h - TITLEBAR_H - 42)));
+        if let Widget::Notepad(n) = &mut win.widgets[0] {
+            n.active = true;
         }
-        let mut win = Window::new(&alloc::format!("Note {}", self.note_count), x, y, w, h);
-        win.widgets.push(Widget::Label(Label::new(0, "Type below:", 10, 10)));
-        win.widgets.push(Widget::TextBox(TextBox::new(10, 26, w - 20)));
-        let mut echo = Label::new(LABEL_ECHO, "", 10, 60);
-        echo.echo = true;
-        win.widgets.push(Widget::Label(echo));
-        win.widgets.push(Widget::Button(Button::new(BTN_OK, "OK", w - 74, 100, 64, 22)));
+        win.widgets.push(Widget::Button(Button::new(BTN_NOTEPAD_SAVE, "Save", 8, h - TITLEBAR_H - 30, 70, 22)));
         self.windows.push(win);
+        let idx = self.windows.len() - 1;
+        self.focus = Some(idx);
+        self.dirty = true;
+        idx
+    }
+
+    fn spawn_explorer_window(&mut self) {
+        let mut explorer = Window::new("Explorer", 60, 50, 440, 380);
+        let mut exp = Explorer::new(8, 8, 440 - 16, 380 - TITLEBAR_H - 16);
+        exp.selected = None;
+        explorer.widgets.push(Widget::Explorer(exp));
+        self.windows.push(explorer);
         let idx = self.windows.len() - 1;
         self.focus = Some(idx);
         self.dirty = true;
@@ -930,6 +1161,7 @@ impl Desktop {
     }
 
     fn launch_app(&mut self, app: AppId) {
+        crate::klog!("gui: launch_app {:?}", app);
         match app {
             AppId::Browser => {
                 if self.find_and_focus("Browser").is_none() {
@@ -941,12 +1173,21 @@ impl Desktop {
                     self.spawn_terminal_window();
                 }
             }
+            AppId::Explorer => {
+                if self.find_and_focus("Explorer").is_none() {
+                    self.spawn_explorer_window();
+                }
+            }
+            AppId::Notepad => {
+                if self.open_notepad("/home/user/welcome.txt").is_some() {
+                    // Newly spawned: done inside open_notepad.
+                }
+            }
             AppId::About => {
                 if self.find_and_focus("About").is_none() {
                     self.spawn_about_window();
                 }
             }
-            AppId::Notes => self.spawn_note_window(),
             AppId::Sound => crate::ac97::play(),
         }
         self.dirty = true;
@@ -996,11 +1237,13 @@ impl Desktop {
         self.dirty = true;
     }
 
-    /// Draws the desktop app shortcuts (a row of win9x-style icons above the
-    /// taskbar). Icons live under the windows in z-order.
+    /// Draws the desktop app shortcuts (win9x-style icon cells). Icons are
+    /// draggable; their current positions come from `icon_pos`, falling back
+    /// to the default grid for entries that have never been moved. Icons live
+    /// under the windows in z-order.
     fn draw_icons(&self) {
         for (i, app) in APPS.iter().enumerate() {
-            let (x, y) = app_icon_rect(i);
+            let (x, y) = self.icon_pos.get(i).copied().unwrap_or_else(|| app_icon_rect(i));
             t::fill(x, y, ICON_TILE, ICON_TILE, app.tile);
             t::draw_bevel(x, y, ICON_TILE, ICON_TILE, true);
             let letter = app.label.chars().next().unwrap_or('?');
@@ -1017,12 +1260,12 @@ impl Desktop {
         }
     }
 
-    /// The app icon hit by `(px, py)`, if any.
-    fn icon_at(&self, px: usize, py: usize) -> Option<AppId> {
-        for (i, app) in APPS.iter().enumerate() {
-            let (x, y) = app_icon_rect(i);
+    /// The icon index hit by `(px, py)`, if any.
+    fn icon_index_at(&self, px: usize, py: usize) -> Option<usize> {
+        for (i, _app) in APPS.iter().enumerate() {
+            let (x, y) = self.icon_pos.get(i).copied().unwrap_or_else(|| app_icon_rect(i));
             if px >= x && px < x + ICON_W && py >= y && py < y + ICON_H {
-                return Some(app.id);
+                return Some(i);
             }
         }
         None
@@ -1127,11 +1370,12 @@ fn make_wallpaper(sw: usize, sh: usize) -> Vec<u8> {
 // --- Desktop app shortcuts ---------------------------------------------
 
 /// The applications offered as icons on the desktop.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum AppId {
     Browser,
     Terminal,
-    Notes,
+    Explorer,
+    Notepad,
     About,
     Sound,
 }
@@ -1157,7 +1401,7 @@ const START_MENU_X: usize = 2;
 // --- Screensaver ---------------------------------------------------------
 
 /// Idle time (timer ticks, 100 Hz) before the starfield starts.
-const SCREENSAVER_IDLE_TICKS: u64 = 500; // 5 seconds
+const SCREENSAVER_IDLE_TICKS: u64 = 30_000; // 5 minutes
 /// Number of stars in the starfield.
 const STAR_COUNT: usize = 110;
 /// The starfield's maximum depth (stars fly out of view at z > 256).
@@ -1196,10 +1440,11 @@ struct AppIcon {
     glyph: t::Color,
 }
 
-const APPS: [AppIcon; 5] = [
+const APPS: [AppIcon; 6] = [
     AppIcon { id: AppId::Browser, label: "Browser", tile: t::Color(0x00, 0x00, 0x80), glyph: t::WHITE },
     AppIcon { id: AppId::Terminal, label: "Terminal", tile: t::BLACK, glyph: t::WHITE },
-    AppIcon { id: AppId::Notes, label: "Notes", tile: t::Color(0xC0, 0xC0, 0x00), glyph: t::BLACK },
+    AppIcon { id: AppId::Explorer, label: "Explorer", tile: t::Color(0xC8, 0x84, 0x32), glyph: t::WHITE },
+    AppIcon { id: AppId::Notepad, label: "Notepad", tile: t::Color(0x00, 0x00, 0xC0), glyph: t::WHITE },
     AppIcon { id: AppId::About, label: "About", tile: t::Color(0x00, 0x80, 0x00), glyph: t::WHITE },
     AppIcon { id: AppId::Sound, label: "faaah", tile: t::RED, glyph: t::WHITE },
 ];
@@ -1251,7 +1496,6 @@ fn build_demo(d: &mut Desktop) {
     echo.echo = true;
     main.widgets.push(Widget::Label(echo));
     main.widgets.push(Widget::CheckBox(CheckBox::new("Bold title", 10, 142)));
-    main.widgets.push(Widget::Button(Button::new(BTN_NEW_NOTE, "New note", 10, 172, 100, 24)));
     d.windows.push(main);
 
     d.spawn_about_window();
