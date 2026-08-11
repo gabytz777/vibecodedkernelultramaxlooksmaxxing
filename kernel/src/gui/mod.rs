@@ -132,6 +132,36 @@ impl Window {
             && py < self.y + 2 + BTN_H
     }
 
+    /// Re-layouts the client area after a resize: content widgets stretch to
+    /// fit and app buttons stay anchored to the edges they are designed
+    /// against (Save pinned bottom-left, browser buttons top-right).
+    fn relayout(&mut self, cw: usize, ch: usize) {
+        crate::klog!("gui: relayout {}x{}", cw, ch);
+        for widget in self.widgets.iter_mut() {
+            widget.resize_content(cw, ch);
+        }
+        for widget in self.widgets.iter_mut() {
+            if let Widget::Button(b) = widget {
+                match b.id {
+                    BTN_NOTEPAD_SAVE => {
+                        b.rect.x = 8;
+                        b.rect.y = self.h - TITLEBAR_H - 30;
+                    }
+                    BTN_BROWSER_SEARCH => {
+                        b.rect.x = self.w - 180;
+                    }
+                    BTN_BROWSER_HOME => {
+                        b.rect.x = self.w - 100;
+                    }
+                    BTN_OK => {
+                        b.rect.y = self.h - TITLEBAR_H - 30;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// The resize zone hit by `(px, py)`, if any: the bottom-right corner,
     /// the right edge, or the bottom edge (classic win9x affordances). The
     /// corner wins over the edges; the edges never overlap the title bar.
@@ -276,6 +306,13 @@ impl Desktop {
         let (cx, cy) = (
             (crate::framebuffer::width() / 2) as isize,
             (crate::framebuffer::height() / 2) as isize,
+        );
+        crate::klog!(
+            "gui: desktop on {}x{} screen, cursor starts ({},{})",
+            crate::framebuffer::width(),
+            crate::framebuffer::height(),
+            cx,
+            cy
         );
         Desktop {
             windows: Vec::new(),
@@ -541,9 +578,7 @@ impl Desktop {
                 }
                 let cw = win.w.saturating_sub(2);
                 let ch = win.h.saturating_sub(TITLEBAR_H).saturating_sub(2);
-                for widget in win.widgets.iter_mut() {
-                    widget.resize_content(cw, ch);
-                }
+                win.relayout(cw, ch);
             }
             changed = true;
         }
@@ -949,6 +984,7 @@ impl Desktop {
             n.active = true;
         }
         win.widgets.push(Widget::Button(Button::new(BTN_NOTEPAD_SAVE, "Save", 8, h - TITLEBAR_H - 30, 70, 22)));
+        win.relayout(w - 2, h - TITLEBAR_H - 2);
         self.windows.push(win);
         let idx = self.windows.len() - 1;
         self.focus = Some(idx);
@@ -1205,6 +1241,7 @@ impl Desktop {
         browser
             .widgets
             .push(Widget::Button(Button::new(BTN_BROWSER_HOME, "Home", 700 - 100, 8, 66, 22)));
+        browser.relayout(700 - 2, 480 - TITLEBAR_H - 2);
         self.windows.push(browser);
         let idx = self.windows.len() - 1;
         self.focus = Some(idx);
@@ -1231,6 +1268,7 @@ impl Desktop {
         about.widgets.push(Widget::Label(Label::new(0, "Drag windows, click", 10, 46)));
         about.widgets.push(Widget::Label(Label::new(0, "buttons, type in boxes.", 10, 64)));
         about.widgets.push(Widget::Button(Button::new(BTN_OK, "OK", 118, 110, 64, 24)));
+        about.relayout(300 - 2, 160 - TITLEBAR_H - 2);
         self.windows.push(about);
         let idx = self.windows.len() - 1;
         self.focus = Some(idx);
