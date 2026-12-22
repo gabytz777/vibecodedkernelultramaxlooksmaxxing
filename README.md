@@ -55,6 +55,11 @@ That does everything: builds the kernel for `x86_64-unknown-none` (nested
 into `bios.img` (via `build.rs`), then boots it in QEMU with the serial
 console attached.
 
+The first build takes a minute or more. It looks stuck at
+`bootloader(build)` for most of that time, because the bootloader compiles
+itself without printing anything. Let it finish: stopping it starts that step
+over.
+
 You should see the QEMU window with the banner, the `/etc/motd` message, and
 a shell prompt:
 
@@ -130,7 +135,7 @@ kernel/                       the kernel itself (no_std, freestanding)
     keyboard.rs               PS/2 scancode driver + key events
     terminal.rs               framebuffer console + line editor
     vga.rs / framebuffer.rs   text/graphics output
-    mt7902/                   MediaTek MT7902 Wi-Fi driver (scanning only)
+    mt7902/                   MediaTek MT7902 Wi-Fi driver, WPA2 and DHCP
     serial.rs                 COM1 debug console + dmesg log
     filesystem.rs             in-memory ramfs
     ramdisk.rs                emulated block RAM disk
@@ -139,29 +144,60 @@ kernel/                       the kernel itself (no_std, freestanding)
     utils.rs                  cpuid, parsing, ring buffer
 tests/mt7902-sim/             runs the Wi-Fi driver against a simulated chip
 build.rs                      builds the kernel and creates bios.img
+iso.rs                        writes the CD image (`--features iso`)
 src/main.rs                   QEMU launcher (cargo run)
 vibecoded-ac97/               the AC'97 audio driver, available standalone
 vibecoded-ps2/                PS/2 keyboard+mouse drivers, available standalone
 kernel/src/gui/               win9x-style desktop env, available standalone
 ```
 
+## ISO for Ventoy, CDs and USB sticks
+
+```sh
+cargo build --features iso
+```
+
+This writes `vibecoded-os.iso` to the repository root. Copy it onto a
+[Ventoy](https://www.ventoy.net) stick and pick it from the menu, or write it
+straight to a stick. It starts on 64-bit UEFI computers, with Secure Boot turned
+off. For an old BIOS computer, use `bios.img` instead.
+
+The ISO boots in QEMU as a CD and as a USB stick. It has not been tried with
+Ventoy or on a real computer yet. If your build machine had the Wi-Fi firmware,
+the ISO contains it.
+
 ## Wi-Fi (MediaTek MT7902)
 
-The `wifi` command starts an MT7902 card (PCI `14c3:7902`) and lists nearby
-networks. It only listens; it cannot join a network yet.
+For the MT7902 card (PCI `14c3:7902`):
+
+| Command | What it does |
+| --- | --- |
+| `wifi` | starts the card and lists nearby networks |
+| `wifi join <name>` | asks for the password, joins and gets an address |
+| `wifi status` | shows the network and the address |
+| `wifi leave` | disconnects |
+| `wifi stop` | turns the card off |
+
+Put quotes around a name with spaces. The desktop's terminal cannot ask for a
+password, so there you type `wifi join <name> <password>`, or press Escape to
+use the shell.
+
+- **Networks**: WPA2 with a password, or mixed WPA2/WPA3. Not WPA3-only, open or
+  company networks. The connection is a basic one, up to 54 Mbit/s.
+- **Not there yet**: anything that uses the connection, such as `ping`.
 
 - **Firmware**: the card needs MediaTek's firmware, which is not in this
   repository. The build copies it from `/lib/firmware/mediatek` (the
   `linux-firmware` package; compressed files need the `zstd` tool), or from the
   directory in the `MT7902_FIRMWARE_DIR` environment variable. Without it the
   kernel still builds, and `wifi` tells you it is missing.
-- **Status**: the same command sequence, from an earlier C version of this
-  driver, has scanned on a real card. This Rust port has only been run against
-  the simulated chip so far.
+- **Status**: the same scanning commands, from an earlier C version of this
+  driver, have worked on a real card. This Rust version, and joining, have only
+  been run against the simulated chip and access point so far.
 - **Tests**: `cd tests/mt7902-sim && cargo test` runs the driver on your PC
-  against a simulated chip. No card or QEMU needed.
-- **Licence**: `kernel/src/mt7902/driver.rs` is adapted from the Linux `mt76`
-  driver (BSD-3-Clause-Clear); see `kernel/src/mt7902/LICENSE.mt76`.
+  against a simulated chip and access point. No card or QEMU needed.
+- **Licence**: `driver.rs` and `join.rs` in `kernel/src/mt7902/` are adapted from the
+  Linux `mt76` driver (BSD-3-Clause-Clear); see `kernel/src/mt7902/LICENSE.mt76`.
 
 ## Standalone components
 

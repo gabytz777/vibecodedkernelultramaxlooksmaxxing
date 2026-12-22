@@ -2,27 +2,29 @@
 //!
 //! MediaTek MT7902 Wi-Fi (PCI 14c3:7902): the glue between this kernel and the
 //! kernel-agnostic driver in [`driver`]. It finds the card, maps its registers,
-//! allocates DMA memory and implements the `wifi` shell command.
-//!
-//! So far the driver can start the chip and list networks. It cannot join one.
+//! allocates DMA memory and implements the `wifi` shell command, which lists
+//! networks, joins one with a WPA2 password and gets an address from it.
 //!
 //! The firmware is not in the repository. The root build script copies it from
 //! the build machine's linux-firmware package; without it the kernel still
 //! builds, and `wifi` says what is missing.
 
+mod dhcp;
 mod driver;
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::arch::x86_64::_rdtsc;
 use core::fmt;
 use spin::{Mutex, Once};
 use x86_64::instructions::port::Port;
 
-use driver::{DMA_PAGES, Dma, Firmware, Hw, Mt7902};
+use driver::{DMA_PAGES, Dma, Firmware, Hw, Mt7902, Network};
 
 use crate::keyboard::{self, KeyEvent, KeyKind};
-use crate::{boot, kprintln, memory, paging, scheduler, timer};
+use crate::{boot, kprintln, memory, paging, scheduler, terminal, timer};
 
 static FIRMWARE: Firmware = Firmware {
     patch: include_bytes!("firmware/patch.bin"),
@@ -33,6 +35,9 @@ static FIRMWARE: Firmware = Firmware {
 const REGISTER_BYTES: u64 = 0x10_0000;
 
 static CARD: Mutex<Option<Mt7902<Card>>> = Mutex::new(None);
+
+/// The address we were given on the current network.
+static LEASE: Mutex<Option<dhcp::Lease>> = Mutex::new(None);
 
 /// The driver's view of this kernel.
 struct Card {
@@ -55,6 +60,20 @@ impl Hw for Card {
         let end = now_us() + us;
         while now_us() < end {
             core::hint::spin_loop();
+        }
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        // The CPU's random number generator, mixed with timing in case the CPU
+        // has none or it is broken.
+        static STATE: Mutex<[u8; 20]> = Mutex::new([0; 20]);
+        let mut state = STATE.lock();
+        for chunk in out.chunks_mut(20) {
+            for _ in 0..8 {
+                let parts = [cpu_random(), tsc(), timer::ticks()].map(u64::to_le_bytes);
+                *state = driver::wpa::sha1(&[&*state, &parts.concat()]);
+            }
+            let block = driver::wpa::sha1(&[&*state, b"output"]);
+            chunk.copy_from_slice(&block[..chunk.len()]);
         }
     }
     fn cancelled(&mut self) -> bool {
@@ -89,6 +108,16 @@ fn now_us() -> u64 {
         ((tsc() - start) / (TICKS * timer::MILLIS_PER_TICK * 1000)).max(1)
     });
     tsc() / per_us
+}
+/// A number from the CPU's random number generator, or 0 if it has none.
+fn cpu_random() -> u64 {
+    if core::arch::x86_64::__cpuid(1).ecx >> 30 & 1 == 0 {
+        return 0;
+    }
+    let value: u64;
+    // SAFETY: the CPU has the instruction, which only writes the register.
+    unsafe { core::arch::asm!("rdrand {}", out(reg) value, options(nomem, nostack)) }
+    value
 }
 fn tsc() -> u64 {
     // SAFETY: every x86_64 CPU has this instruction.
@@ -161,15 +190,32 @@ pub fn command(args: &[String]) {
                 say(format_args!("Wi-Fi: {e}"));
             }
         }
+        Some("join") => {
+            if let Err(e) = join(&args[1..]) {
+                say(format_args!("Wi-Fi: {e}"));
+            }
+        }
+        Some("status") => status(),
+        Some("leave") => {
+            LEASE.lock().take();
+            match CARD.lock().as_mut().filter(|c| c.connected().is_some()) {
+                Some(card) => {
+                    card.leave();
+                    kprintln!("Left the network.");
+                }
+                None => kprintln!("Not connected to a network."),
+            }
+        }
         Some("stop") => {
             let stopped = stop();
             kprintln!("{}", if stopped { "Wi-Fi stopped." } else { "Wi-Fi is not running." });
         }
-        Some(_) => kprintln!("Usage: wifi [scan|stop]"),
+        Some(_) => kprintln!("Usage: wifi [scan|join <name> [password]|status|leave|stop]"),
     }
 }
 
-fn scan() -> Result<(), &'static str> {
+/// Runs `f` with the card, after finding and starting it if necessary.
+fn with_card<T>(f: impl FnOnce(&mut Mt7902<Card>) -> driver::Result<T>) -> driver::Result<T> {
     let mut slot = CARD.lock();
     if slot.is_none() {
         *slot = Some(attach()?);
@@ -189,6 +235,14 @@ fn scan() -> Result<(), &'static str> {
         card.start()?;
         say(format_args!("MT7902 READY"));
     }
+    f(card)
+}
+
+fn scan() -> driver::Result {
+    with_card(|card| list_networks(card).map(|_| ()))
+}
+
+fn list_networks(card: &mut Mt7902<Card>) -> driver::Result<Vec<Network>> {
     say(format_args!("Listening for networks... (Ctrl+C stops)"));
     let start = now_us();
     let (networks, finished) = card.scan()?;
@@ -205,7 +259,56 @@ fn scan() -> Result<(), &'static str> {
         networks.len(),
         (now_us() - start) / 1000
     ));
+    Ok(networks)
+}
+
+fn join(args: &[String]) -> driver::Result {
+    let Some(name) = args.first() else {
+        return Err("which network? Usage: wifi join <name> [password]");
+    };
+    let password = match args.get(1) {
+        Some(p) => p.clone(),
+        None if terminal::is_capturing() => {
+            return Err("the desktop cannot ask for a password. Type wifi join <name> <password>, \
+                        or press Escape and use the shell, which hides it");
+        }
+        None => terminal::read_secret(&format!("Password for {name}: ")).ok_or("stopped")?,
+    };
+    LEASE.lock().take();
+    let lease = with_card(|card| {
+        let networks = list_networks(card)?;
+        // Several access points may share the name. The strongest comes first.
+        let mut found = networks.iter().filter(|n| n.ssid == *name).peekable();
+        let first = found.peek().copied().ok_or("no network with that name was heard")?;
+        let network = found.find(|n| n.joinable().is_ok()).unwrap_or(first);
+        say(format_args!("Joining {name} on channel {}...", network.channel));
+        card.join(network, &password)?;
+        say(format_args!("JOINED {name}. Asking for an address..."));
+        dhcp::request(card)
+    })?;
+    *LEASE.lock() = Some(lease);
+    status();
     Ok(())
+}
+
+fn status() {
+    let slot = CARD.lock();
+    let Some(network) = slot.as_ref().and_then(|c| c.connected()) else {
+        kprintln!("Not connected to a network.");
+        return;
+    };
+    say(format_args!("network  {} (channel {}, {} dBm)", network.ssid, network.channel, network.dbm));
+    let show = |label: &str, ip: Option<dhcp::Ip>| match ip {
+        Some([a, b, c, d]) => say(format_args!("{label}  {a}.{b}.{c}.{d}")),
+        None => say(format_args!("{label}  none")),
+    };
+    let lease = *LEASE.lock();
+    show("address", lease.map(|l| l.address));
+    if let Some(lease) = lease {
+        show("netmask", Some(lease.mask));
+        show("router ", lease.router);
+        show("dns    ", lease.dns);
+    }
 }
 
 /// Stops the card's DMA, and says whether there was a card to stop. Called by

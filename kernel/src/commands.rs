@@ -87,7 +87,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "rdtsc", usage: "rdtsc", description: "Read the timestamp counter" },
     CommandSpec { name: "lspci", usage: "lspci", description: "Enumerate the PCI bus" },
     CommandSpec { name: "sndtest", usage: "sndtest", description: "Play the embedded AC97 test sound" },
-    CommandSpec { name: "wifi", usage: "wifi [scan|stop]", description: "Start the MT7902 Wi-Fi card and list networks" },
+    CommandSpec { name: "wifi", usage: "wifi [scan|join <name> [password]|status|leave|stop]", description: "List and join Wi-Fi networks (MT7902)" },
     CommandSpec { name: "sysinfo", usage: "sysinfo", description: "Show a full system summary" },
     CommandSpec { name: "hostname", usage: "hostname [name]", description: "Show or set the hostname" },
     CommandSpec { name: "whoami", usage: "whoami", description: "Print the current user" },

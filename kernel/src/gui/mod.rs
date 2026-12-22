@@ -1589,6 +1589,8 @@ fn run_loop() {
                 d.cursor_dirty = false;
             }
         }
+        // Background processes, such as Wi-Fi, keep running under the desktop.
+        crate::scheduler::run_pending();
         x86_64::instructions::hlt();
     }
 }

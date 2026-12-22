@@ -2,6 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(feature = "iso")]
+mod iso;
+
 /// Build script of the `vibecoded-os` package.
 ///
 /// This script is invoked by Cargo whenever the package (or anything it
@@ -86,8 +89,26 @@ fn main() {
         .create_disk_image(&bios_path)
         .expect("failed to create BIOS disk image");
 
+    // 3. With `--features iso`, also make a CD image, for example for Ventoy.
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=iso.rs");
+    #[cfg(feature = "iso")]
+    create_iso(&kernel_path, &out_dir);
+
     // Pass the image path to the launcher.
     println!("cargo:rustc-env=BIOS_PATH={}", bios_path.display());
+}
+
+/// Writes `vibecoded-os.iso`, which boots on UEFI computers.
+#[cfg(feature = "iso")]
+fn create_iso(kernel: &std::path::Path, out_dir: &std::path::Path) {
+    let (partition, folder) = (out_dir.join("efi.img"), out_dir.join("efi"));
+    let images = bootloader::DiskImageBuilder::new(kernel.to_path_buf());
+    images.create_uefi_fat_partition(&partition).expect("failed to create the UEFI image");
+    images.create_uefi_tftp_folder(&folder).expect("failed to extract the UEFI bootloader");
+    let read = |path: &std::path::Path| fs::read(path).expect("failed to read a boot image");
+    let image = iso::build(&read(&partition), &read(&folder.join("bootloader")));
+    fs::write("vibecoded-os.iso", image).expect("failed to write vibecoded-os.iso");
 }
 
 /// Copies the MT7902 firmware out of the build machine's linux-firmware package

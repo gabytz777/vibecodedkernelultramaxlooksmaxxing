@@ -25,13 +25,37 @@ fn main() {
     // The Intel 82801AA AC'97 sound card, which the kernel's ac97 driver
     // uses to play the embedded "faaah" clip. Set AUDIO_DRIVER=none to boot
     // silently on machines without a working audio backend.
-    let audio_driver = std::env::var("AUDIO_DRIVER").unwrap_or_else(|_| "dsound".to_string());
+    let audio_driver = std::env::var("AUDIO_DRIVER").unwrap_or_else(|_| default_audio_driver().to_string());
     cmd.arg("-audiodev")
         .arg(format!("id=audio,driver={audio_driver}"));
     cmd.arg("-device").arg("AC97,audiodev=audio");
 
     let mut child = cmd.spawn().expect("failed to start qemu-system-x86_64");
     let _ = child.wait();
+}
+
+/// Picks a QEMU audio backend that exists on this machine. QEMU refuses to
+/// start when it is given one that does not.
+fn default_audio_driver() -> &'static str {
+    if cfg!(windows) {
+        return "dsound";
+    }
+    if cfg!(target_os = "macos") {
+        return "coreaudio";
+    }
+    // On Linux, use the sound server that is running, if QEMU supports it.
+    let supported = Command::new(find_qemu())
+        .args(["-audiodev", "help"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
+    [("pipewire", "pipewire-0"), ("pa", "pulse/native")]
+        .into_iter()
+        .find(|(name, socket)| {
+            supported.lines().any(|l| l.trim() == *name) && runtime.join(socket).exists()
+        })
+        .map_or("none", |(name, _)| name)
 }
 
 /// Locates a QEMU binary: an explicit `QEMU` environment variable, the `PATH`,

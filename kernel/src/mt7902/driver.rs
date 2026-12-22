@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause-Clear
 //! MediaTek MT7902 Wi-Fi: power-up, DMA rings, firmware loading and passive
-//! scanning. Joining a network is not implemented.
+//! scanning. [`join`] adds joining a network.
 //!
 //! Adapted from the Linux mt76 driver:
 //!   Copyright (C) 2020-2021 MediaTek Inc.
@@ -18,6 +18,9 @@ use core::fmt;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{Ordering, fence};
 
+#[path = "wpa.rs"]
+pub mod wpa;
+
 /// What the driver needs from its host.
 pub trait Hw {
     /// Reads / writes a 32-bit register in BAR 0.
@@ -25,7 +28,9 @@ pub trait Hw {
     fn write(&mut self, reg: u32, value: u32);
     fn now_us(&mut self) -> u64;
     fn delay_us(&mut self, us: u64);
-    /// Whether the user asked to stop a running scan.
+    /// Fills `out` with random bytes for key exchanges.
+    fn random(&mut self, out: &mut [u8]);
+    /// Whether the user asked to stop what is running.
     fn cancelled(&mut self) -> bool;
     fn log(&mut self, line: fmt::Arguments);
 }
@@ -50,6 +55,10 @@ pub type Result<T = ()> = core::result::Result<T, &'static str>;
 macro_rules! log {
     ($self:ident, $($arg:tt)*) => { $self.hw.log(format_args!($($arg)*)) };
 }
+
+// Below the macro, so that it can be used there.
+#[path = "join.rs"]
+mod join;
 
 // Registers.
 const LPCTL: u32 = 0xe0010;
@@ -109,6 +118,7 @@ const RX_DATA: Ring = Ring::new(0x520, 64, 2048, EVENTS.end());
 pub const DMA_PAGES: usize = RX_DATA.end() / 4096;
 
 // Ring numbers, indexes into `Mt7902::rings`.
+const DATA: usize = 0;
 const CMD: usize = 1;
 const FW: usize = 2;
 const EV: usize = 3;
@@ -149,8 +159,17 @@ pub struct Network {
     pub channel: u8,
     pub dbm: i32,
     pub security: Security,
-    /// Empty for a hidden network.
+    /// The printable name. Empty for a hidden network.
     pub ssid: String,
+    /// The name as the access point sends it.
+    raw_ssid: Vec<u8>,
+    /// Supported rates in units of 500 kbit/s; the top bit marks required ones.
+    rates: Vec<u8>,
+    /// The body of the RSN element, which describes the login.
+    rsn: Vec<u8>,
+    beacon_interval: u16,
+    /// Broadcasts follow every how many beacons.
+    dtim: u8,
 }
 
 /// More access points than this are ignored.
@@ -199,6 +218,9 @@ fn is_event(b: &[u8]) -> bool {
     }
 }
 const EVENT_SCAN_DONE: u8 = 0x0d;
+const EVENT_BEACONS_LOST: u8 = 0x13;
+/// Unified event: the chip switched to the channel we asked for.
+const EVENT_CHANNEL: u8 = 0x27;
 
 pub struct Mt7902<H: Hw> {
     pub hw: H,
@@ -212,6 +234,11 @@ pub struct Mt7902<H: Hw> {
     scan_seq: u8,
     scan_done: bool,
     networks: Vec<Network>,
+    /// One bit for each data buffer that the chip may still read.
+    tx_busy: u32,
+    channel_token: u8,
+    joined_before: bool,
+    link: Option<join::Link>,
 }
 
 impl<H: Hw> Mt7902<H> {
@@ -229,14 +256,17 @@ impl<H: Hw> Mt7902<H> {
             scan_seq: 0,
             scan_done: false,
             networks: Vec::new(),
+            tx_busy: 0,
+            channel_token: 0,
+            joined_before: false,
+            link: None,
         }
     }
 
     pub fn ready(&self) -> bool {
         self.ready
     }
-    /// The card's own address. Only the tests need it until joining exists.
-    #[allow(dead_code)]
+    /// The card's own address.
     pub fn mac(&self) -> [u8; 6] {
         self.mac
     }
@@ -310,6 +340,11 @@ impl<H: Hw> Mt7902<H> {
 
     /// Queues one packet made of `head` followed by `body`.
     fn send(&mut self, r: usize, head: &[u8], body: &[u8]) -> bool {
+        self.send_part(r, head, body, head.len() + body.len())
+    }
+    /// The same, but the ring only delivers the first `visible` bytes. The chip
+    /// fetches the rest of a data frame by its address.
+    fn send_part(&mut self, r: usize, head: &[u8], body: &[u8], visible: usize) -> bool {
         let Ring { reg, n, size, next: i, .. } = self.rings[r];
         let len = head.len() + body.len();
         if len > size as usize {
@@ -329,7 +364,7 @@ impl<H: Hw> Mt7902<H> {
         }
         let buf = self.buffer_phys(r, i);
         fence(Ordering::SeqCst);
-        self.write_desc(r, i, [buf, (len as u32) << 16 | 1 << 30, 0, 0]);
+        self.write_desc(r, i, [buf, (visible as u32) << 16 | 1 << 30, 0, 0]);
         fence(Ordering::SeqCst);
         self.rings[r].next = (i + 1) % n;
         self.hw.write(reg + 8, self.rings[r].next);
@@ -739,6 +774,9 @@ impl<H: Hw> Mt7902<H> {
     /// called again after a failure.
     pub fn start(&mut self) -> Result {
         self.ready = false;
+        self.link = None;
+        self.joined_before = false;
+        self.tx_busy = 0;
         if self.fw.patch.is_empty() || self.fw.ram.is_empty() {
             return Err("this kernel was built without the MT7902 firmware");
         }
@@ -758,6 +796,9 @@ impl<H: Hw> Mt7902<H> {
 
     /// Stops the chip from touching memory.
     pub fn stop(&mut self) {
+        if self.ready {
+            self.leave();
+        }
         self.ready = false;
         self.clear(GLO, 1 | 4);
         self.poll_reg(GLO, 2 | 8, 0, 100);
@@ -770,13 +811,25 @@ impl<H: Hw> Mt7902<H> {
             return;
         }
         if is_event(b) {
-            if b[28] == EVENT_SCAN_DONE {
-                self.scan_done = true;
+            match b[28] {
+                EVENT_CHANNEL if b[30] & 4 != 0 => self.on_channel_event(b),
+                _ if b[30] & 4 != 0 => {}
+                EVENT_SCAN_DONE => self.scan_done = true,
+                EVENT_BEACONS_LOST => self.on_beacons_lost(),
+                _ => {}
             }
-        } else if matches!(le32(b, 0) >> 27, 2 | 7 | 8) {
-            if let Some(network) = parse_frame(b) {
-                self.add_network(network);
+            return;
+        }
+        match le32(b, 0) >> 27 {
+            6 => self.on_sent(b),
+            2 | 7 | 8 => {
+                let Some(rx) = strip(b) else { return };
+                match parse_beacon(&rx) {
+                    Some(network) => self.add_network(network),
+                    None => self.on_frame(&rx),
+                }
             }
+            _ => {}
         }
     }
     fn add_network(&mut self, mut new: Network) {
@@ -784,6 +837,7 @@ impl<H: Hw> Mt7902<H> {
             new.dbm = new.dbm.max(old.dbm);
             if new.ssid.is_empty() {
                 new.ssid = core::mem::take(&mut old.ssid);
+                new.raw_ssid = core::mem::take(&mut old.raw_ssid);
             }
             *old = new;
         } else if self.networks.len() < MAX_NETWORKS {
@@ -794,9 +848,13 @@ impl<H: Hw> Mt7902<H> {
     /// Handles whatever the chip has delivered. Call this now and then, so
     /// that its rings do not fill up.
     pub fn poll(&mut self) {
-        if !self.ready {
-            return;
+        if self.ready {
+            self.drain();
+            self.handle_key_frames();
         }
+    }
+    /// Empties the receive rings, without sending any commands.
+    fn drain(&mut self) {
         for r in [EV, RX] {
             for _ in 0..self.rings[r].n {
                 let Some(b) = self.receive(r) else { break };
@@ -843,20 +901,40 @@ impl<H: Hw> Mt7902<H> {
     }
 }
 
-/// Strips the chip's receive header (a fixed part, then optional groups
-/// flagged in word 1) and parses the frame if it is a beacon or probe response.
-pub fn parse_frame(b: &[u8]) -> Option<Network> {
+/// A frame from the air, and what the chip said about it.
+pub struct Received<'a> {
+    frame: &'a [u8],
+    channel: u8,
+    dbm: i32,
+    /// The chip decrypted the frame and removed the encryption header.
+    decrypted: bool,
+    key_id: u8,
+    /// The packet number from the encryption header.
+    packet: Option<u64>,
+    /// One of several packets that arrived in a single frame.
+    aggregate: bool,
+}
+
+/// Strips the chip's receive header: a fixed part, then optional groups
+/// flagged in word 1.
+pub fn strip(b: &[u8]) -> Option<Received<'_>> {
     if b.len() < 24 {
         return None;
     }
     let (d1, d2) = (le32(b, 4), le32(b, 8));
-    // Bad checksum or other band; translated, damaged or oversized frames.
-    if d1 & (1 << 27 | 1 << 28) != 0 || d2 & (1 << 13 | 1 << 23 | 1 << 24) != 0 {
+    // Bad checksum, failed decryption or other band; translated, damaged or
+    // oversized frames.
+    if d1 & (1 << 25 | 1 << 27 | 1 << 28) != 0 || d2 & (1 << 13 | 1 << 23 | 1 << 24) != 0 {
         return None;
     }
     let mut o = 24;
     o += if d1 & 1 << 14 != 0 { 16 } else { 0 };
-    o += if d1 & 1 << 11 != 0 { 16 } else { 0 };
+    let mut packet = None;
+    if d1 & 1 << 11 != 0 {
+        let p = b.get(o..o + 6)?;
+        packet = Some(u64::from_le_bytes([p[0], p[1], p[2], p[3], p[4], p[5], 0, 0]));
+        o += 16;
+    }
     o += if d1 & 1 << 12 != 0 { 8 } else { 0 };
     let mut dbm = -128;
     let mut signal = |at: usize| -> Option<()> {
@@ -874,23 +952,35 @@ pub fn parse_frame(b: &[u8]) -> Option<Network> {
     o += (d2 >> 14 & 3) as usize * 2;
     let end = le16(b, 0) as usize;
     let end = if end > b.len() || end < o { b.len() } else { end };
-    let frame = b.get(o..end)?;
-    match frame.first()? & 0xfc {
-        0x80 | 0x50 => parse_beacon(frame, b[13], dbm),
-        _ => None,
-    }
+    Some(Received {
+        frame: b.get(o..end)?,
+        channel: b[13],
+        dbm,
+        // A cipher was used, and the chip had the right key for it.
+        decrypted: d1 >> 16 & 31 != 0 && d1 & (1 << 23 | 1 << 24) == 0,
+        key_id: (d1 >> 21 & 3) as u8,
+        packet,
+        aggregate: le32(b, 16) & 3 != 0,
+    })
 }
 
-fn parse_beacon(f: &[u8], channel: u8, dbm: i32) -> Option<Network> {
-    if f.len() < 36 {
+/// Parses beacons and probe responses.
+pub fn parse_beacon(rx: &Received) -> Option<Network> {
+    let f = rx.frame;
+    if f.len() < 36 || !matches!(f[0], 0x80 | 0x50) {
         return None;
     }
     let mut net = Network {
         bssid: f[16..22].try_into().ok()?,
-        channel,
-        dbm,
+        channel: rx.channel,
+        dbm: rx.dbm,
         security: if f[34] & 16 != 0 { Security::Wep } else { Security::Open },
         ssid: String::new(),
+        raw_ssid: Vec::new(),
+        rates: Vec::new(),
+        rsn: Vec::new(),
+        beacon_interval: le16(f, 32),
+        dtim: 1,
     };
     let mut rest = &f[36..];
     while let [id, len, tail @ ..] = rest {
@@ -899,16 +989,22 @@ fn parse_beacon(f: &[u8], channel: u8, dbm: i32) -> Option<Network> {
             // Names are untrusted: keep only printable ASCII. An all-zero
             // name means the network is hidden.
             (0, name) if name.len() <= 32 && name.iter().any(|&c| c != 0) => {
+                net.raw_ssid = name.to_vec();
                 net.ssid = name
                     .iter()
                     .map(|&c| if (32..127).contains(&c) { c as char } else { '?' })
                     .collect();
             }
+            (1 | 50, rates) if net.rates.len() < 32 => net.rates.extend_from_slice(rates),
             (3, [ch]) | (61, [ch, ..]) => net.channel = *ch,
+            (5, [_, dtim, ..]) => net.dtim = (*dtim).max(1),
             (221, [0x00, 0x50, 0xf2, 0x01, ..]) if net.security < Security::Wpa => {
                 net.security = Security::Wpa;
             }
-            (48, rsn) if rsn.len() >= 8 => net.security = parse_rsn(rsn),
+            (48, rsn) if rsn.len() >= 8 => {
+                net.security = parse_rsn(rsn);
+                net.rsn = rsn.to_vec();
+            }
             _ => {}
         }
         rest = &tail[*len as usize..];

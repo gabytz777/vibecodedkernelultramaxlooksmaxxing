@@ -13,7 +13,7 @@
 //!
 //! - `0x0000_0000_0000_0000` – `0x0000_0000_7FFF_FFFF` user-ish / low memory
 //! - `0x0000_0000_B8000`     – VGA text buffer (identity mapped)
-//! - `0x0000_0001_0000_0000` – kernel heap (8 MiB)
+//! - `0x0000_0001_0000_0000` – kernel heap (48 MiB)
 //! - `0x0000_0001_4000_0000` – device registers (see [`map_mmio`])
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +30,10 @@ use crate::memory;
 /// The virtual address where the kernel heap begins.
 pub const HEAP_START: u64 = 0x0000_0001_0000_0000;
 /// The size of the kernel heap.
-pub const HEAP_SIZE: u64 = 8 * 1024 * 1024;
+///
+/// The desktop keeps two full-screen RGB buffers, which take 12 MiB at
+/// 1920x1080 and 22 MiB at 2560x1440.
+pub const HEAP_SIZE: u64 = 48 * 1024 * 1024;
 
 /// Where [`map_mmio`] places device registers.
 const MMIO_START: u64 = 0x0000_0001_4000_0000;

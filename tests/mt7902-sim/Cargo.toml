@@ -7,3 +7,9 @@ publish = false
 
 [lib]
 doctest = false
+
+[dev-dependencies]
+aes = "0.8"
+hmac = "0.12"
+pbkdf2 = "0.12"
+sha1 = "0.10"

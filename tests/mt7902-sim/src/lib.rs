@@ -14,6 +14,10 @@ extern crate alloc;
 
 #[path = "../../../kernel/src/mt7902/driver.rs"]
 mod driver;
+#[path = "../../../kernel/src/mt7902/dhcp.rs"]
+mod dhcp;
+
+mod ap;
 
 use driver::*;
 use std::collections::HashMap;
@@ -54,6 +58,9 @@ struct Chip {
     log: String,
     trace: Option<String>,
     last_write: u32,
+    /// An access point in range, for the joining tests.
+    ap: Option<ap::Ap>,
+    random: u8,
 }
 
 fn le32(b: &[u8], o: usize) -> u32 {
@@ -131,6 +138,11 @@ impl Chip {
         }
         assert!(self.started || !(unified || normal), "command {id:02x} before firmware");
         match id {
+            _ if unified && self.joining(id) => {
+                if self.on_join_command(id, body) {
+                    self.answer(seq, &[0, 0, 0, 0, id, 0, 0, 0, 0, 0, 0, 0]);
+                }
+            }
             _ if unified => {
                 if id == 1 {
                     self.interface = body[10..16].to_vec();
@@ -139,11 +151,16 @@ impl Chip {
                 self.answer(seq, &[0, 0, 0, 0, id, 0, 0, 0, refused, 0, 0, 0]);
             }
             0xed => self.answer(seq, &[0; 8]),
+            0x1d => assert_eq!(body.len(), 44),
             0x0f | 0x0a => {}
             3 => {
                 assert_eq!((body.len(), body[2], body[5]), (1186, 0, 0), "scan must be passive");
                 if self.mode != Mode::SilentScan {
                     self.air();
+                    if let Some(ap) = &self.ap {
+                        let b = ap.hears_scan();
+                        self.deliver(0xd4520, &b);
+                    }
                 }
             }
             0x8a => {
@@ -254,7 +271,7 @@ impl Hw for Chip {
         }
         self.last_write = a;
         let old = self.regs.insert(a, v).unwrap_or(0);
-        if a != 0xd43f8 && a != 0xd4408 {
+        if ![0xd4308, 0xd43f8, 0xd4408].contains(&a) {
             return;
         }
         if self.reg(0xd4208) & 1 == 0 {
@@ -274,6 +291,8 @@ impl Hw for Chip {
             let data = unsafe { std::slice::from_raw_parts(self.at(buf, len), len as usize) };
             if ring == 0xd43f0 {
                 self.on_command(&data.to_vec());
+            } else if ring == 0xd4300 {
+                self.on_transmit(&data.to_vec());
             } else {
                 let (region, want) = self.download.as_mut().expect("firmware not announced");
                 region.2.extend_from_slice(data);
@@ -290,6 +309,11 @@ impl Hw for Chip {
     }
     fn delay_us(&mut self, us: u64) {
         self.clock += us;
+        self.run_air();
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        self.random += 1;
+        out.fill(self.random);
     }
     fn cancelled(&mut self) -> bool {
         false
@@ -427,6 +451,8 @@ fn with_files(mode: Mode, patch: Vec<u8>, ram: Vec<u8>, want: Vec<Region>) -> Mt
         log: String::new(),
         trace: None,
         last_write: 0,
+        ap: None,
+        random: 0,
     };
     let fw = Firmware { patch: patch.leak(), ram: ram.leak() };
     Mt7902::new(chip, Dma { virt: mem, phys: DMA_BASE }, fw)
@@ -521,7 +547,9 @@ fn survives_damaged_frames() {
         if r.below(2) == 0 {
             b.truncate(r.below(b.len() + 1));
         }
-        parse_frame(&b);
+        if let Some(rx) = strip(&b) {
+            parse_beacon(&rx);
+        }
     }
 }
 

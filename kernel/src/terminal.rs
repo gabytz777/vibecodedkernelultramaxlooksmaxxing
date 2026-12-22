@@ -354,6 +354,43 @@ pub fn capture_begin() {
     *CAPTURE.lock() = Some(alloc::string::String::new());
 }
 
+/// Whether output is being captured, which means that the user cannot see it
+/// until the command ends.
+pub fn is_capturing() -> bool {
+    CAPTURE.lock().is_some()
+}
+
+/// Asks for a secret: shows a `*` for each character and keeps the answer out
+/// of the command history. `None` if the user pressed Ctrl+C or Escape.
+pub fn read_secret(prompt: &str) -> Option<alloc::string::String> {
+    let mut secret = alloc::string::String::new();
+    print(prompt);
+    loop {
+        match crate::keyboard::read_key() {
+            KeyEvent::Char(c) => {
+                secret.push(c);
+                print("*");
+            }
+            KeyEvent::Key(KeyKind::Backspace) => {
+                if secret.pop().is_some() {
+                    // Draw the line again with the last star blanked out.
+                    let line = alloc::format!("\r{prompt}{}", "*".repeat(secret.chars().count()));
+                    print(&alloc::format!("{line} {line}"));
+                }
+            }
+            KeyEvent::Key(KeyKind::Enter) => {
+                println("");
+                return Some(secret);
+            }
+            KeyEvent::Key(KeyKind::CtrlC | KeyKind::Escape) => {
+                println("");
+                return None;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Stops capturing and returns the captured output split into lines (trailing
 /// empty lines removed).
 pub fn capture_end() -> alloc::vec::Vec<alloc::string::String> {
