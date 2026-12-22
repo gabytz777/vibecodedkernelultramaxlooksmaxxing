@@ -1,0 +1,9 @@
+[package]
+name = "mt7902-sim"
+version = "0.1.0"
+edition = "2024"
+description = "Runs the kernel's MT7902 driver against a simulated chip"
+publish = false
+
+[lib]
+doctest = false

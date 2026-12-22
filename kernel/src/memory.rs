@@ -107,6 +107,37 @@ pub fn alloc_frame() -> Option<PhysFrame<Size4KiB>> {
     None
 }
 
+/// Allocates `count` physically contiguous frames below 4 GiB, for devices
+/// that can only do 32-bit DMA. Returns the physical address of the first one.
+pub fn alloc_contiguous(count: usize) -> Option<u64> {
+    let bytes = count as u64 * 4096;
+    let mut manager = MANAGER.lock();
+    let regions = REGIONS.get().expect("memory manager not initialized");
+    // Only the untouched part of memory is searched: from the bump pointer on.
+    while let Some(region) = regions.get(manager.region_index) {
+        if region.kind == MemoryRegionKind::Usable {
+            let start = align_up(region.start, 4096).max(manager.next_frame);
+            if start + bytes <= region.end {
+                if start + bytes > 1 << 32 {
+                    return None;
+                }
+                manager.next_frame = start + bytes;
+                manager.allocated_frames += count as u64;
+                return Some(start);
+            }
+            // Too small: keep what is left of it for single-frame requests.
+            let mut frame = start;
+            while frame + 4096 <= region.end {
+                manager.free_list.push(frame);
+                frame += 4096;
+            }
+        }
+        manager.region_index += 1;
+        manager.next_frame = 0;
+    }
+    None
+}
+
 /// Releases a frame back to the physical memory manager.
 pub fn dealloc_frame(frame: PhysFrame<Size4KiB>) {
     let mut manager = MANAGER.lock();

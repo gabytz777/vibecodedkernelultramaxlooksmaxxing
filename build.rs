@@ -57,6 +57,9 @@ fn main() {
         generate_audio(&mp3, &pcm_raw, &pcm_meta);
     }
 
+    // 1c. Copy the MT7902 Wi-Fi firmware from this machine, if it has it.
+    copy_wifi_firmware();
+
     // 2. Build the kernel. We run cargo as a subprocess with the working
     //    directory set to `kernel/` so that Cargo picks up the kernel's own
     //    config and target settings.
@@ -85,6 +88,48 @@ fn main() {
 
     // Pass the image path to the launcher.
     println!("cargo:rustc-env=BIOS_PATH={}", bios_path.display());
+}
+
+/// Copies the MT7902 firmware out of the build machine's linux-firmware package
+/// (or the directory in `MT7902_FIRMWARE_DIR`) into the kernel source tree,
+/// where the kernel embeds it with `include_bytes!`. If it is missing, empty
+/// files are written and the kernel is built without working Wi-Fi.
+fn copy_wifi_firmware() {
+    println!("cargo:rerun-if-env-changed=MT7902_FIRMWARE_DIR");
+    let from = PathBuf::from(
+        std::env::var_os("MT7902_FIRMWARE_DIR").unwrap_or("/lib/firmware/mediatek".into()),
+    );
+    let to = PathBuf::from("kernel/src/mt7902/firmware");
+    fs::create_dir_all(&to).expect("failed to create the firmware directory");
+    let files = [
+        ("WIFI_MT7902_patch_mcu_1_1_hdr.bin", "patch.bin"),
+        ("WIFI_RAM_CODE_MT7902_1.bin", "ram.bin"),
+    ];
+    let mut found = files.map(|(name, _)| read_firmware(&from.join(name)));
+    if found.iter().any(Option::is_none) {
+        println!("cargo:warning=MT7902 firmware not found, so the kernel will have no Wi-Fi");
+        found = [None, None];
+    }
+    for ((_, name), data) in files.iter().zip(found) {
+        let (path, data) = (to.join(name), data.unwrap_or_default());
+        // Leave unchanged files alone so they do not trigger a rebuild.
+        if fs::read(&path).ok().as_ref() != Some(&data) {
+            fs::write(&path, &data).expect("failed to write the firmware");
+        }
+    }
+}
+
+/// Reads a firmware file, which distributions may ship zstd-compressed.
+fn read_firmware(path: &std::path::Path) -> Option<Vec<u8>> {
+    if let Ok(data) = fs::read(path) {
+        return Some(data);
+    }
+    let packed = path.with_extension("bin.zst");
+    let out = packed
+        .exists()
+        .then(|| Command::new("zstd").arg("-dqc").arg(&packed).output())?
+        .ok()?;
+    (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
 }
 
 /// Decodes `wallpaper.png` and writes the raw RGB pixels (and a Rust source

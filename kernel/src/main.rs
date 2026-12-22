@@ -32,6 +32,7 @@ mod keyboard;
 mod kernel;
 mod memory;
 mod mouse;
+mod mt7902;
 mod paging;
 mod process;
 mod ramdisk;

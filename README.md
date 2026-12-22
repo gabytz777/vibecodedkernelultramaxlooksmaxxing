@@ -130,18 +130,38 @@ kernel/                       the kernel itself (no_std, freestanding)
     keyboard.rs               PS/2 scancode driver + key events
     terminal.rs               framebuffer console + line editor
     vga.rs / framebuffer.rs   text/graphics output
+    mt7902/                   MediaTek MT7902 Wi-Fi driver (scanning only)
     serial.rs                 COM1 debug console + dmesg log
     filesystem.rs             in-memory ramfs
     ramdisk.rs                emulated block RAM disk
     scheduler.rs / process.rs cooperative scheduler
     shell.rs / commands.rs    shell loop + 60+ commands
     utils.rs                  cpuid, parsing, ring buffer
+tests/mt7902-sim/             runs the Wi-Fi driver against a simulated chip
 build.rs                      builds the kernel and creates bios.img
 src/main.rs                   QEMU launcher (cargo run)
 vibecoded-ac97/               the AC'97 audio driver, available standalone
 vibecoded-ps2/                PS/2 keyboard+mouse drivers, available standalone
 kernel/src/gui/               win9x-style desktop env, available standalone
 ```
+
+## Wi-Fi (MediaTek MT7902)
+
+The `wifi` command starts an MT7902 card (PCI `14c3:7902`) and lists nearby
+networks. It only listens; it cannot join a network yet.
+
+- **Firmware**: the card needs MediaTek's firmware, which is not in this
+  repository. The build copies it from `/lib/firmware/mediatek` (the
+  `linux-firmware` package; compressed files need the `zstd` tool), or from the
+  directory in the `MT7902_FIRMWARE_DIR` environment variable. Without it the
+  kernel still builds, and `wifi` tells you it is missing.
+- **Status**: the same command sequence, from an earlier C version of this
+  driver, has scanned on a real card. This Rust port has only been run against
+  the simulated chip so far.
+- **Tests**: `cd tests/mt7902-sim && cargo test` runs the driver on your PC
+  against a simulated chip. No card or QEMU needed.
+- **Licence**: `kernel/src/mt7902/driver.rs` is adapted from the Linux `mt76`
+  driver (BSD-3-Clause-Clear); see `kernel/src/mt7902/LICENSE.mt76`.
 
 ## Standalone components
 

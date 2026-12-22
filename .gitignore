@@ -9,6 +9,9 @@ Cargo.lock.orig
 kernel/src/gui/wallpaper.raw
 kernel/src/gui/wallpaper_meta.rs
 
+# MediaTek firmware, copied from the build machine by the root build script
+kernel/src/mt7902/firmware/
+
 # Editor / OS cruft
 .idea/
 .vscode/

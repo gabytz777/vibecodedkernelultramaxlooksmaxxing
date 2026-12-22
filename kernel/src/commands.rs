@@ -87,6 +87,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "rdtsc", usage: "rdtsc", description: "Read the timestamp counter" },
     CommandSpec { name: "lspci", usage: "lspci", description: "Enumerate the PCI bus" },
     CommandSpec { name: "sndtest", usage: "sndtest", description: "Play the embedded AC97 test sound" },
+    CommandSpec { name: "wifi", usage: "wifi [scan|stop]", description: "Start the MT7902 Wi-Fi card and list networks" },
     CommandSpec { name: "sysinfo", usage: "sysinfo", description: "Show a full system summary" },
     CommandSpec { name: "hostname", usage: "hostname [name]", description: "Show or set the hostname" },
     CommandSpec { name: "whoami", usage: "whoami", description: "Print the current user" },
@@ -155,6 +156,7 @@ pub fn execute(args: &[String], cwd: &str) -> bool {
         "rdtsc" => rdtsc(),
         "lspci" => lspci(),
         "sndtest" => sndtest(),
+        "wifi" => crate::mt7902::command(rest),
         "sysinfo" => sysinfo(),
         "hostname" => hostname(rest),
         "whoami" => kprintln!("user"),
@@ -1171,6 +1173,7 @@ impl ExprParser {
 // ---------------------------------------------------------------------------
 
 pub fn reboot() -> ! {
+    crate::mt7902::stop();
     // Reset via the keyboard controller (port 0x64, command 0xFE).
     use x86_64::instructions::port::Port;
     unsafe {
@@ -1187,6 +1190,7 @@ pub fn reboot() -> ! {
 }
 
 pub fn shutdown() -> ! {
+    crate::mt7902::stop();
     // The root crate launches QEMU with `-device isa-debug-exit,iobase=0xf4,iosize=0x04`.
     // Writing a 32-bit value to port 0xF4 makes QEMU exit with a known code.
     use x86_64::instructions::port::Port;
