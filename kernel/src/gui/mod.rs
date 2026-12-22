@@ -1555,6 +1555,7 @@ fn run_loop() {
             if !d.running {
                 break;
             }
+            crate::pointer::poll();
             while let Some(ev) = crate::mouse::try_read_event() {
                 d.handle_mouse(ev);
             }
@@ -1603,8 +1604,9 @@ pub fn start() {
         crate::kprintln!("gui: requires a graphical framebuffer (this session is in VGA text mode).");
         return;
     }
-    if !crate::mouse::is_present() {
-        crate::kprintln!("gui: warning: no PS/2 mouse detected; keyboard only (Esc quits).");
+    crate::pointer::init();
+    if !crate::pointer::is_present() {
+        crate::kprintln!("gui: warning: no mouse or touchpad found; keyboard only (Esc quits). Try 'mouse'.");
     }
     // Discard stale key events (like the Enter that ran this command).
     crate::keyboard::flush();

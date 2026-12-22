@@ -77,3 +77,37 @@ pub fn sleep_ms(ms: u64) {
         x86_64::instructions::hlt();
     }
 }
+
+/// Microseconds from the CPU's timestamp counter; the PIT only ticks every
+/// 10 ms. The first call measures the counter against the PIT, so interrupts
+/// must be enabled.
+pub fn now_us() -> u64 {
+    static PER_US: spin::Once<u64> = spin::Once::new();
+    let per_us = *PER_US.call_once(|| {
+        const TICKS: u64 = 5;
+        let edge = ticks();
+        while ticks() == edge {
+            core::hint::spin_loop();
+        }
+        let (tick, start) = (ticks(), tsc());
+        while ticks() < tick + TICKS {
+            core::hint::spin_loop();
+        }
+        ((tsc() - start) / (TICKS * MILLIS_PER_TICK * 1000)).max(1)
+    });
+    tsc() / per_us
+}
+
+/// The CPU's timestamp counter.
+pub fn tsc() -> u64 {
+    // SAFETY: every x86_64 CPU has this instruction.
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+/// Waits without giving up the CPU.
+pub fn delay_us(us: u64) {
+    let end = now_us() + us;
+    while now_us() < end {
+        core::hint::spin_loop();
+    }
+}

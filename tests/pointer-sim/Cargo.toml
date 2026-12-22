@@ -1,0 +1,9 @@
+[package]
+name = "pointer-sim"
+version = "0.1.0"
+edition = "2024"
+description = "Runs the kernel's touchpad driver against a simulated I2C bus"
+publish = false
+
+[lib]
+doctest = false

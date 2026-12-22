@@ -133,6 +133,8 @@ kernel/                       the kernel itself (no_std, freestanding)
     gdt.rs / interrupts.rs    CPU tables and IRQ dispatch
     timer.rs                  PIT driver (100 Hz ticks)
     keyboard.rs               PS/2 scancode driver + key events
+    pointer/                  USB mice (xHCI) and I2C touchpads
+    pci.rs                    PCI configuration space
     terminal.rs               framebuffer console + line editor
     vga.rs / framebuffer.rs   text/graphics output
     mt7902/                   MediaTek MT7902 Wi-Fi driver, WPA2 and DHCP
@@ -143,6 +145,7 @@ kernel/                       the kernel itself (no_std, freestanding)
     shell.rs / commands.rs    shell loop + 60+ commands
     utils.rs                  cpuid, parsing, ring buffer
 tests/mt7902-sim/             runs the Wi-Fi driver against a simulated chip
+tests/pointer-sim/            runs the touchpad driver against a simulated one
 build.rs                      builds the kernel and creates bios.img
 iso.rs                        writes the CD image (`--features iso`)
 src/main.rs                   QEMU launcher (cargo run)
@@ -162,9 +165,20 @@ This writes `vibecoded-os.iso` to the repository root. Copy it onto a
 straight to a stick. It starts on 64-bit UEFI computers, with Secure Boot turned
 off. For an old BIOS computer, use `bios.img` instead.
 
-The ISO boots in QEMU as a CD and as a USB stick. It has not been tried with
-Ventoy or on a real computer yet. If your build machine had the Wi-Fi firmware,
-the ISO contains it.
+It has started from a Ventoy stick on an Asus E1504FA laptop. If your build
+machine had the Wi-Fi firmware, the ISO contains it.
+
+## Mice and touchpads
+
+- **USB mice** work when they are plugged straight into the computer, not into
+  a hub, and can be plugged in at any time.
+- **Touchpads**: only the one in the Asus E1504FA (AMD Ryzen 7020). It moves the
+  cursor and clicks; there are no gestures or scrolling.
+- **PS/2 mice**, which QEMU also has, work as before.
+
+`mouse` in the shell lists what was found and shows whether reports arrive. The
+USB driver has been tested in QEMU and the touchpad driver against a simulated
+touchpad (`cd tests/pointer-sim && cargo test`), not on real hardware yet.
 
 ## Wi-Fi (MediaTek MT7902)
 

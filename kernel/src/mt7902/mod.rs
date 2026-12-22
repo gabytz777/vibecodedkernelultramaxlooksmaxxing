@@ -16,15 +16,13 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::arch::x86_64::_rdtsc;
 use core::fmt;
-use spin::{Mutex, Once};
-use x86_64::instructions::port::Port;
+use spin::Mutex;
 
 use driver::{DMA_PAGES, Dma, Firmware, Hw, Mt7902, Network};
 
 use crate::keyboard::{self, KeyEvent, KeyKind};
-use crate::{boot, kprintln, memory, paging, scheduler, terminal, timer};
+use crate::{boot, kprintln, memory, paging, pci, scheduler, terminal, timer};
 
 static FIRMWARE: Firmware = Firmware {
     patch: include_bytes!("firmware/patch.bin"),
@@ -54,13 +52,10 @@ impl Hw for Card {
         unsafe { core::ptr::write_volatile((self.regs + reg as u64) as *mut u32, value) }
     }
     fn now_us(&mut self) -> u64 {
-        now_us()
+        timer::now_us()
     }
     fn delay_us(&mut self, us: u64) {
-        let end = now_us() + us;
-        while now_us() < end {
-            core::hint::spin_loop();
-        }
+        timer::delay_us(us)
     }
     fn random(&mut self, out: &mut [u8]) {
         // The CPU's random number generator, mixed with timing in case the CPU
@@ -69,7 +64,7 @@ impl Hw for Card {
         let mut state = STATE.lock();
         for chunk in out.chunks_mut(20) {
             for _ in 0..8 {
-                let parts = [cpu_random(), tsc(), timer::ticks()].map(u64::to_le_bytes);
+                let parts = [cpu_random(), timer::tsc(), timer::ticks()].map(u64::to_le_bytes);
                 *state = driver::wpa::sha1(&[&*state, &parts.concat()]);
             }
             let block = driver::wpa::sha1(&[&*state, b"output"]);
@@ -90,25 +85,6 @@ fn say(line: fmt::Arguments) {
     crate::serial_println!("wifi: {line}");
 }
 
-/// Microseconds from the CPU's timestamp counter; the PIT only ticks every
-/// 10 ms. The first call measures the counter against the PIT, so interrupts
-/// must be enabled.
-fn now_us() -> u64 {
-    static PER_US: Once<u64> = Once::new();
-    let per_us = *PER_US.call_once(|| {
-        const TICKS: u64 = 5;
-        let edge = timer::ticks();
-        while timer::ticks() == edge {
-            core::hint::spin_loop();
-        }
-        let (tick, start) = (timer::ticks(), tsc());
-        while timer::ticks() < tick + TICKS {
-            core::hint::spin_loop();
-        }
-        ((tsc() - start) / (TICKS * timer::MILLIS_PER_TICK * 1000)).max(1)
-    });
-    tsc() / per_us
-}
 /// A number from the CPU's random number generator, or 0 if it has none.
 fn cpu_random() -> u64 {
     if core::arch::x86_64::__cpuid(1).ecx >> 30 & 1 == 0 {
@@ -119,65 +95,15 @@ fn cpu_random() -> u64 {
     unsafe { core::arch::asm!("rdrand {}", out(reg) value, options(nomem, nostack)) }
     value
 }
-fn tsc() -> u64 {
-    // SAFETY: every x86_64 CPU has this instruction.
-    unsafe { _rdtsc() }
-}
-
-fn pci_select(bus: u8, dev: u8, func: u8, offset: u8) {
-    let addr = 1 << 31
-        | (bus as u32) << 16
-        | (dev as u32) << 11
-        | (func as u32) << 8
-        | (offset as u32 & 0xfc);
-    // SAFETY: selects a PCI configuration register, with no other effect.
-    unsafe { Port::new(0xcf8).write(addr) }
-}
-fn pci_read(bus: u8, dev: u8, func: u8, offset: u8) -> u32 {
-    pci_select(bus, dev, func, offset);
-    // SAFETY: reads the selected configuration register.
-    unsafe { Port::new(0xcfc).read() }
-}
-fn pci_write(bus: u8, dev: u8, func: u8, offset: u8, value: u32) {
-    pci_select(bus, dev, func, offset);
-    // SAFETY: only used on the MT7902's own command register.
-    unsafe { Port::new(0xcfc).write(value) }
-}
-
-/// Finds the card on any PCI bus, as `(bus, device, function)`.
-fn find_card() -> Option<(u8, u8, u8)> {
-    for bus in 0..=255 {
-        for dev in 0..32 {
-            if pci_read(bus, dev, 0, 0) as u16 == 0xffff {
-                continue;
-            }
-            let multi = pci_read(bus, dev, 0, 0x0c) >> 23 & 1 != 0;
-            for func in 0..if multi { 8 } else { 1 } {
-                if pci_read(bus, dev, func, 0) == 0x7902_14c3 {
-                    return Some((bus, dev, func));
-                }
-            }
-        }
-    }
-    None
-}
-
 fn attach() -> Result<Mt7902<Card>, &'static str> {
-    let (bus, dev, func) = find_card().ok_or("no MT7902 card found")?;
+    let is_card = |place| pci::read(place, 0) == 0x7902_14c3;
+    let place = pci::find(is_card).first().copied().ok_or("no MT7902 card found")?;
     // Memory space and bus mastering on, legacy interrupts off.
-    let command = pci_read(bus, dev, func, 4) & 0xffff;
-    pci_write(bus, dev, func, 4, command | 0x406);
-    let bar = pci_read(bus, dev, func, 0x10);
-    let mut base = (bar & !15) as u64;
-    if bar >> 1 & 3 == 2 {
-        base |= (pci_read(bus, dev, func, 0x14) as u64) << 32;
-    }
-    if bar & 1 != 0 || base == 0 {
-        return Err("the card has no register address");
-    }
+    pci::write(place, 4, pci::read(place, 4) & 0xffff | 0x406);
+    let base = pci::memory_bar(place).ok_or("the card has no register address")?;
     let phys = memory::alloc_contiguous(DMA_PAGES).ok_or("not enough memory for Wi-Fi")?;
     let regs = paging::map_mmio(base, REGISTER_BYTES).ok_or("could not map the card")?;
-    say(format_args!("MediaTek MT7902 at {bus:02x}:{dev:02x}.{func}, registers at {base:x}"));
+    say(format_args!("MediaTek MT7902 at {place}, registers at {base:x}"));
     let mem = Dma { virt: boot::phys_to_virt(phys) as *mut u8, phys: phys as u32 };
     Ok(Mt7902::new(Card { regs }, mem, FIRMWARE))
 }
@@ -244,7 +170,7 @@ fn scan() -> driver::Result {
 
 fn list_networks(card: &mut Mt7902<Card>) -> driver::Result<Vec<Network>> {
     say(format_args!("Listening for networks... (Ctrl+C stops)"));
-    let start = now_us();
+    let start = timer::now_us();
     let (networks, finished) = card.scan()?;
     if !networks.is_empty() {
         say(format_args!("signal    channel  security    name"));
@@ -257,7 +183,7 @@ fn list_networks(card: &mut Mt7902<Card>) -> driver::Result<Vec<Network>> {
         "SCAN {}: {} networks, {} ms",
         if finished { "FINISHED" } else { "NOT FINISHED" },
         networks.len(),
-        (now_us() - start) / 1000
+        (timer::now_us() - start) / 1000
     ));
     Ok(networks)
 }

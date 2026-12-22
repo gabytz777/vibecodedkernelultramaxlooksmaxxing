@@ -64,7 +64,7 @@ pub fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     if crate::mouse::init() {
         crate::serial_println!("mouse: PS/2 ready");
     } else {
-        crate::serial_println!("mouse: none detected (GUI will be keyboard-only)");
+        crate::serial_println!("mouse: no PS/2 mouse");
     }
 
     // 6. Services.

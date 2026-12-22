@@ -229,5 +229,13 @@ pub fn interrupt() {
 
 /// Removes and returns the next buffered mouse event, or `None` if none.
 pub fn try_read_event() -> Option<MouseEvent> {
-    MOUSE.lock().events.pop()
+    // The interrupt handler takes the same lock.
+    x86_64::instructions::interrupts::without_interrupts(|| MOUSE.lock().events.pop())
+}
+
+/// Queues a movement of a mouse that is not a PS/2 one.
+pub fn push_event(event: MouseEvent) {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        MOUSE.lock().events.push(event);
+    });
 }
